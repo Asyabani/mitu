@@ -171,6 +171,26 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 
 > Catatan: `onUploadCompleted` membutuhkan URL publik yang bisa dijangkau Vercel — saat `vercel dev` lokal, gunakan tunnel atau uji callback di deployment preview.
 
+### 3.1b POST /api/recordings/confirm
+
+- **Tujuan:** konfirmasi eksplisit dari client setelah `upload()` resolve — fallback untuk lingkungan di mana callback `onUploadCompleted` tidak sampai (terutama pengembangan lokal). Idempoten terhadap `blob_pathname`: jika row `recordings` untuk pathname itu sudah dibuat `onUploadCompleted`, kembalikan row yang ada; jika belum, buat row baru berstatus `uploaded`.
+- **Request body (Zod):** `{ meetingId: uuid, url: string, pathname: string, sizeBytes?: number, durationSeconds?: number (int positif) }`; pathname wajib berprefix `recordings/{meetingId}/`.
+- **Response sukses:**
+
+```json
+{
+  "id": "5c9f...",
+  "status": "uploaded"
+}
+```
+
+- **Error:**
+
+| HTTP | `code` | Kondisi |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Body tidak lolos skema, atau pathname tidak berprefix `recordings/{meetingId}/` |
+| 404 | `NOT_FOUND` | `meetingId` tidak ada di tabel `meetings` |
+
 ### 3.2 POST /api/recordings/[id]/transcribe
 
 - **Tujuan:** menjalankan transkripsi rekaman (F3) dengan `experimental_transcribe` (model `whisper-1` via `@ai-sdk/openai`, `language: 'id'`).
@@ -212,16 +232,14 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 ```json
 {
   "id": "0d1f3f0a-8c1e-4b0a-9f6c-2a7d4e5b6c7d",
-  "meetingId": "9e8d7c6b-5a4f-4e3d-2c1b-0a9f8e7d6c5b",
   "status": "transcribing",
-  "mimeType": "audio/webm",
-  "sizeBytes": 5242880,
-  "durationSeconds": 1830,
   "errorMessage": null,
-  "hasTranscript": false,
-  "createdAt": "2026-08-21T09:30:00.000Z"
+  "durationSeconds": 1830,
+  "hasTranscript": false
 }
 ```
+
+> Payload sengaja minimal dan terkunci ke tipe `RecordingStatusPayload` di `hooks/use-recording-status.ts` — satu-satunya konsumen endpoint ini.
 
 - **Error:**
 
@@ -297,7 +315,7 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 | `to` | `string` | `z.string().date().optional()` | `meeting_date <= to` (`YYYY-MM-DD`) |
 
 - **Contoh:** `GET /api/search?q=anggaran&tag=marketing&from=2026-08-01&to=2026-08-31`
-- **Response sukses (200)** — array hasil terurut skor menurun; `type` menandai asal hasil, `snippet` dari `ts_headline`, `score` dari `ts_rank`:
+- **Response sukses (200)** — array hasil terurut skor menurun; `type` menandai asal hasil, `snippet` dari `ts_headline`, `rank` dari `ts_rank` (bentuk item = `SearchResultItem` di `lib/search.ts`):
 
 ```json
 {
@@ -309,16 +327,15 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
       "title": "Sync Mingguan Marketing",
       "meetingDate": "2026-08-18T02:00:00.000Z",
       "snippet": "...kenaikan <b>anggaran</b> iklan untuk kuartal depan...",
-      "score": 0.6079
+      "rank": 0.6079
     },
     {
       "type": "transcript",
       "meetingId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-      "recordingId": "0d1f3f0a-8c1e-4b0a-9f6c-2a7d4e5b6c7d",
       "title": "Rekaman 2026-08-12",
       "meetingDate": "2026-08-12T07:00:00.000Z",
       "snippet": "...kita sepakat <b>anggaran</b> tim dinaikkan mulai bulan depan...",
-      "score": 0.3041
+      "rank": 0.3041
     }
   ]
 }

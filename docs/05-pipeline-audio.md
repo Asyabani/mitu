@@ -107,7 +107,7 @@ Catatan penting:
 
 - `access: 'private'` — file tidak bisa diakses publik; playback hanya lewat `GET /api/recordings/[id]/audio` yang men-stream file dengan `get()` dari `@vercel/blob` di server.
 - Kegagalan jaringan saat upload ditangani retry dari sisi client: simpan `audioBlob` di state, tampilkan tombol "Unggah ulang" yang memanggil `upload()` lagi dengan pathname timestamp baru. Jangan buang blob dari memori sebelum upload dikonfirmasi sukses.
-- `onUploadCompleted` dipanggil Vercel via webhook ke deployment — saat develop lokal perlu tunnel (mis. `vercel dev` dengan URL publik) agar callback sampai; alternatifnya, client melakukan konfirmasi eksplisit setelah `upload()` resolve.
+- `onUploadCompleted` dipanggil Vercel via webhook ke deployment — saat develop lokal perlu tunnel (mis. `vercel dev` dengan URL publik) agar callback sampai. Karena itu client SELALU memanggil konfirmasi eksplisit `POST /api/recordings/confirm` setelah `upload()` resolve (spesifikasi di 04-api-spec.md bagian 3.1b); route itu idempoten terhadap `blob_pathname` sehingga aman berdampingan dengan `onUploadCompleted` di production.
 
 ## 4. Transkripsi
 
