@@ -111,14 +111,19 @@ export async function POST(request: Request): Promise<Response> {
         });
         if (existing) return;
 
-        await db.insert(recordings).values({
-          meetingId: payload.meetingId,
-          blobUrl: blob.url,
-          blobPathname: blob.pathname,
-          mimeType: blob.contentType,
-          durationSeconds: payload.durationSeconds,
-          status: "uploaded",
-        });
+        // onConflictDoNothing: POST /api/recordings/confirm bisa insert
+        // bersamaan; UNIQUE(blob_pathname) memastikan hanya satu row.
+        await db
+          .insert(recordings)
+          .values({
+            meetingId: payload.meetingId,
+            blobUrl: blob.url,
+            blobPathname: blob.pathname,
+            mimeType: blob.contentType,
+            durationSeconds: payload.durationSeconds,
+            status: "uploaded",
+          })
+          .onConflictDoNothing({ target: recordings.blobPathname });
       },
     });
 

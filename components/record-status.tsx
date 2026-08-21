@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useRecordingStatus } from "@/hooks/use-recording-status";
 import { formatDuration } from "@/lib/format";
-import { transcribeRequestInit } from "@/lib/transcription-language";
+import { fireTranscribe } from "@/lib/recording-client";
 import { cn } from "@/lib/utils";
 
 type RecordStatusProps = {
@@ -41,15 +41,9 @@ function RecordStatusInner({
 
   async function handleRetry() {
     setRetryPending(true);
-    // Fire-and-forget: route transcribe bisa berjalan sampai 5 menit.
-    void fetch(
-      `/api/recordings/${recordingId}/transcribe`,
-      transcribeRequestInit(),
-    ).catch(() => {
-      // Diabaikan; polling di bawah yang menentukan status akhir.
-    });
-    // Beri waktu route menset status 'transcribing' sebelum polling dimulai lagi.
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // Picu transcribe lalu tunggu status server berubah dari 'failed'
+    // (menghindari race polling membaca status basi lalu berhenti permanen).
+    await fireTranscribe(recordingId, "failed");
     onRetryStarted();
   }
 

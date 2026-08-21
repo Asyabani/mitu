@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { get } from "@vercel/blob";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { recordings, transcripts } from "@/db/schema";
@@ -54,18 +54,43 @@ export async function POST(
   if (!recording) {
     return jsonError(404, "NOT_FOUND", "Recording tidak ditemukan");
   }
-  if (recording.status === "transcribing") {
+
+  // Klaim status secara ATOMIK: dua request bersamaan tidak boleh sama-sama
+  // lolos (transkripsi ganda = biaya dobel + unique violation transcripts).
+  // Status 'transcribing' yang basi (> 10 menit — function mati tanpa sempat
+  // menulis status akhir) boleh direbut kembali.
+  const claimed = await db
+    .update(recordings)
+    .set({
+      status: "transcribing",
+      errorMessage: null,
+      transcribingStartedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(recordings.id, id),
+        or(
+          inArray(recordings.status, ["uploaded", "failed"]),
+          and(
+            eq(recordings.status, "transcribing"),
+            lt(
+              recordings.transcribingStartedAt,
+              sql`now() - interval '10 minutes'`,
+            ),
+          ),
+        ),
+      ),
+    )
+    .returning({ id: recordings.id });
+
+  if (claimed.length === 0) {
+    if (recording.status === "transcribed") {
+      return jsonError(409, "CONFLICT", "Rekaman ini sudah ditranskripsi");
+    }
     return jsonError(409, "CONFLICT", "Transkripsi sedang berjalan");
-  }
-  if (recording.status === "transcribed") {
-    return jsonError(409, "CONFLICT", "Rekaman ini sudah ditranskripsi");
   }
 
   try {
-    await db
-      .update(recordings)
-      .set({ status: "transcribing", errorMessage: null })
-      .where(eq(recordings.id, id));
 
     const blob = await get(recording.blobPathname, { access: "private" });
     if (!blob || blob.statusCode !== 200) {
@@ -75,6 +100,8 @@ export async function POST(
     const audio = await new Response(blob.stream).arrayBuffer();
     const result = await transcribeAudio(audio, language);
 
+    // Upsert: bila race pernah menyisakan transkrip lama, timpa — jangan
+    // gagal di unique violation (yang membuat status 'failed' permanen).
     const [transcript] = await db
       .insert(transcripts)
       .values({
@@ -84,12 +111,22 @@ export async function POST(
         language: result.language,
         model: result.model,
       })
+      .onConflictDoUpdate({
+        target: transcripts.recordingId,
+        set: {
+          text: result.text,
+          segments: result.segments,
+          language: result.language,
+          model: result.model,
+        },
+      })
       .returning({ id: transcripts.id });
 
     await db
       .update(recordings)
       .set({
         status: "transcribed",
+        transcribingStartedAt: null,
         // duration_seconds diisi dari hasil transkripsi bila belum ada.
         durationSeconds: recording.durationSeconds ?? result.durationSeconds,
       })
@@ -114,7 +151,11 @@ export async function POST(
     try {
       await db
         .update(recordings)
-        .set({ status: "failed", errorMessage: message })
+        .set({
+          status: "failed",
+          errorMessage: message,
+          transcribingStartedAt: null,
+        })
         .where(eq(recordings.id, id));
     } catch {
       // DB tidak bisa diperbarui — biarkan; response 500 tetap dikirim.

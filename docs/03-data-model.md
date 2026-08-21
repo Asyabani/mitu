@@ -122,11 +122,12 @@ Metadata file audio di Vercel Blob (access `private`). Baris dibuat oleh callbac
 | `id` | `uuid` | PK, default `gen_random_uuid()` | |
 | `meeting_id` | `uuid` | FK → `meetings.id` ON DELETE CASCADE, NOT NULL | Meeting pemilik rekaman |
 | `blob_url` | `text` | NOT NULL | URL Blob (private, tidak bisa diakses langsung dari browser) |
-| `blob_pathname` | `text` | NOT NULL | Konvensi: `recordings/{meetingId}/{timestamp}.webm`; dipakai untuk `del()` |
-| `mime_type` | `text` | nullable | Umumnya `audio/webm;codecs=opus` |
+| `blob_pathname` | `text` | NOT NULL, **UNIQUE** | Konvensi: `recordings/{meetingId}/{timestamp}.{ext}` (webm/m4a/ogg sesuai mime); dipakai untuk `del()`. UNIQUE menjamin idempotensi jalur ganda `onUploadCompleted` vs `POST /api/recordings/confirm` |
+| `mime_type` | `text` | nullable | Umumnya `audio/webm;codecs=opus`; Safari menghasilkan `audio/mp4` |
 | `size_bytes` | `bigint` | nullable | Ukuran file |
 | `duration_seconds` | `integer` | nullable | Durasi rekaman |
 | `status` | `text` | NOT NULL, default `'uploaded'` | `uploaded` \| `transcribing` \| `transcribed` \| `failed` |
+| `transcribing_started_at` | `timestamptz` | nullable | Diisi saat klaim transkripsi; klaim `transcribing` basi (> 10 menit) boleh direbut ulang |
 | `error_message` | `text` | nullable | Diisi saat status `failed` |
 | `created_at` | `timestamptz` | default `now()` | |
 
@@ -290,7 +291,7 @@ export const recordings = pgTable("recordings", {
     .notNull()
     .references(() => meetings.id, { onDelete: "cascade" }),
   blobUrl: text("blob_url").notNull(),
-  blobPathname: text("blob_pathname").notNull(),
+  blobPathname: text("blob_pathname").notNull().unique(),
   mimeType: text("mime_type"),
   sizeBytes: bigint("size_bytes", { mode: "number" }),
   durationSeconds: integer("duration_seconds"),
@@ -299,6 +300,9 @@ export const recordings = pgTable("recordings", {
   })
     .notNull()
     .default("uploaded"),
+  transcribingStartedAt: timestamp("transcribing_started_at", {
+    withTimezone: true,
+  }),
   errorMessage: text("error_message"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });

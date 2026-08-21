@@ -1,0 +1,2 @@
+ALTER TABLE "recordings" ADD COLUMN "transcribing_started_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "recordings" ADD CONSTRAINT "recordings_blob_pathname_unique" UNIQUE("blob_pathname");

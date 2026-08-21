@@ -19,6 +19,9 @@ export function useRecordingStatus(recordingId: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [prevRecordingId, setPrevRecordingId] = useState(recordingId);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // recordingId yang statusnya sudah terminal — dikunci per id sehingga tidak
+  // perlu di-reset saat render (aturan react-hooks/refs) ketika id berganti.
+  const terminalForRef = useRef<string | null>(null);
 
   // Reset state saat recordingId berganti — dilakukan saat render sesuai
   // pola resmi React, bukan di dalam effect (react-hooks/set-state-in-effect).
@@ -35,21 +38,29 @@ export function useRecordingStatus(recordingId: string | null) {
     }
   }, []);
 
-  const fetchOnce = useCallback(async () => {
-    if (!recordingId) return;
-    try {
-      const res = await fetch(`/api/recordings/${recordingId}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = (await res.json()) as RecordingStatusPayload;
-      setData(payload);
-      setError(null);
-      if (payload.status === "transcribed" || payload.status === "failed") {
-        stop();
+  const fetchOnce = useCallback(
+    async (force = false) => {
+      if (!recordingId) return;
+      // Setelah status terminal terlihat, abaikan respons polling yang datang
+      // terlambat (out-of-order) agar tidak menimpa status akhir.
+      if (!force && terminalForRef.current === recordingId) return;
+      try {
+        const res = await fetch(`/api/recordings/${recordingId}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = (await res.json()) as RecordingStatusPayload;
+        if (!force && terminalForRef.current === recordingId) return;
+        setData(payload);
+        setError(null);
+        if (payload.status === "transcribed" || payload.status === "failed") {
+          terminalForRef.current = recordingId;
+          stop();
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Gagal memuat status");
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal memuat status");
-    }
-  }, [recordingId, stop]);
+    },
+    [recordingId, stop],
+  );
 
   useEffect(() => {
     if (!recordingId) return;
@@ -63,5 +74,5 @@ export function useRecordingStatus(recordingId: string | null) {
     };
   }, [recordingId, fetchOnce, stop]);
 
-  return { data, error, refresh: fetchOnce };
+  return { data, error, refresh: () => fetchOnce(true) };
 }

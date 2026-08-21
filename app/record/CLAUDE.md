@@ -7,5 +7,6 @@
 
 | ID | Time | T | Title | Read |
 |----|------|---|-------|------|
+| #864 | 6:06 PM | 🔴 | Meeting Context Not Preserved When Recording from Detail Page | ~256 |
 | #837 | 5:39 PM | 🟣 | Complete Mitu Application Implementation via 8-Agent Workflow | ~1768 |
 </claude-mem-context>

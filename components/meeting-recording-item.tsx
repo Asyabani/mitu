@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
-import { transcribeRequestInit } from "@/lib/transcription-language";
+import { fireTranscribe } from "@/lib/recording-client";
 import { cn } from "@/lib/utils";
 
 export type MeetingRecordingStatus =
@@ -72,7 +72,6 @@ export function MeetingRecordingItem({
     recording.status === "uploaded" || recording.status === "transcribing",
   );
   const [kicked, setKicked] = React.useState(false);
-  const kickTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const { data: live } = useRecordingStatus(pollOn ? recording.id : null);
 
   const status: MeetingRecordingStatus =
@@ -89,22 +88,15 @@ export function MeetingRecordingItem({
     }
   }, [liveStatus, hasTranscript, router]);
 
-  React.useEffect(() => {
-    return () => {
-      if (kickTimer.current) clearTimeout(kickTimer.current);
-    };
-  }, []);
-
-  function startTranscription() {
+  async function startTranscription() {
+    const fromFailed = status === "failed";
     setKicked(true);
     setPollOn(false);
-    // Fire-and-poll: jangan tunggu respons transcribe (bisa berjalan lama);
-    // status diikuti lewat polling GET /api/recordings/[id].
-    void fetch(
-      `/api/recordings/${recording.id}/transcribe`,
-      transcribeRequestInit(),
-    ).catch(() => {});
-    kickTimer.current = setTimeout(() => setPollOn(true), 1500);
+    // Fire-and-poll: jangan tunggu respons transcribe (bisa berjalan lama).
+    // Untuk retry dari 'failed', fireTranscribe menunggu status server
+    // berubah dulu agar polling tidak membaca status basi lalu berhenti.
+    await fireTranscribe(recording.id, fromFailed ? "failed" : undefined);
+    setPollOn(true);
   }
 
   // Player + transkrip klik-untuk-seek

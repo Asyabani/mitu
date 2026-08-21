@@ -153,13 +153,15 @@ export function MeetingForm({
 
     setPending(true);
     try {
+      // Mode edit mengirim string kosong (bukan undefined) agar field yang
+      // dikosongkan pengguna benar-benar menimpa nilai lama di DB.
       const payload = {
         title: title.trim(),
         meetingDate: new Date(dateLocal).toISOString(),
-        location: location.trim() || undefined,
+        location: isEdit ? location.trim() : location.trim() || undefined,
         participants,
-        agenda: agenda.trim() || undefined,
-        notesMd: notes || undefined,
+        agenda: isEdit ? agenda.trim() : agenda.trim() || undefined,
+        notesMd: isEdit ? notes : notes || undefined,
       };
 
       const res = initial

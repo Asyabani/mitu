@@ -15,7 +15,8 @@ import { Label } from "@/components/ui/label";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Pencarian — Mitu",
+  // Sufiks "— Mitu" ditambahkan otomatis oleh title.template di root layout.
+  title: "Pencarian",
 };
 
 // Snippet ts_headline mengandung markup <b>…</b> dari Postgres. Escape semua

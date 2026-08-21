@@ -7,6 +7,8 @@
 
 | ID | Time | T | Title | Read |
 |----|------|---|-------|------|
+| #869 | 6:09 PM | 🔴 | Webhook/Confirm Race Condition Creates Duplicate Recording Rows | ~1627 |
+| #867 | 6:08 PM | 🔴 | Race Condition in Transcription Endpoint Causes Permanent Failed State and Wasted API Credits | ~1685 |
 | #813 | 5:25 PM | 🔴 | Development Environment and Tooling Verification Complete | ~673 |
 | #811 | 5:24 PM | 🔴 | Comprehensive Code and Documentation Cross-Reference Review | ~753 |
 </claude-mem-context>

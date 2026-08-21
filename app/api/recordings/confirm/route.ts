@@ -14,6 +14,7 @@ const confirmBodySchema = uploadClientPayloadSchema.extend({
   url: z.string().min(1),
   pathname: z.string().min(1),
   sizeBytes: z.number().int().positive().optional(),
+  mimeType: z.string().max(100).optional(),
 });
 
 function jsonError(status: number, code: string, message: string) {
@@ -36,7 +37,8 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError(400, "VALIDATION_ERROR", detail);
   }
 
-  const { meetingId, url, pathname, sizeBytes, durationSeconds } = parsed.data;
+  const { meetingId, url, pathname, sizeBytes, durationSeconds, mimeType } =
+    parsed.data;
   if (!isRecordingPathnameForMeeting(pathname, meetingId)) {
     return jsonError(
       400,
@@ -78,20 +80,42 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json({ id: existing.id, status: existing.status });
     }
 
-    const [created] = await db
+    // onConflictDoNothing + UNIQUE(blob_pathname): dua jalur (route ini vs
+    // webhook onUploadCompleted) bisa berlomba; hanya satu row yang tercipta.
+    const inserted = await db
       .insert(recordings)
       .values({
         meetingId,
         blobUrl: url,
         blobPathname: pathname,
-        mimeType: "audio/webm",
+        mimeType: mimeType ?? "audio/webm",
         sizeBytes,
         durationSeconds,
         status: "uploaded",
       })
+      .onConflictDoNothing({ target: recordings.blobPathname })
       .returning({ id: recordings.id, status: recordings.status });
 
-    return NextResponse.json({ id: created.id, status: created.status });
+    if (inserted.length > 0) {
+      return NextResponse.json({
+        id: inserted[0].id,
+        status: inserted[0].status,
+      });
+    }
+
+    // Kalah lomba dengan onUploadCompleted — ambil row yang menang.
+    const raced = await db.query.recordings.findFirst({
+      columns: { id: true, status: true },
+      where: eq(recordings.blobPathname, pathname),
+    });
+    if (!raced) {
+      return jsonError(
+        500,
+        "INTERNAL_ERROR",
+        "Row recordings tidak ditemukan setelah konflik insert",
+      );
+    }
+    return NextResponse.json({ id: raced.id, status: raced.status });
   } catch (error) {
     const message =
       error instanceof Error

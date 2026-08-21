@@ -7,5 +7,7 @@
 
 | ID | Time | T | Title | Read |
 |----|------|---|-------|------|
+| #878 | 6:12 PM | 🔴 | Fixed Transcription Race Condition with Atomic Status Claim | ~878 |
+| #867 | 6:08 PM | 🔴 | Race Condition in Transcription Endpoint Causes Permanent Failed State and Wasted API Credits | ~1685 |
 | #837 | 5:39 PM | 🟣 | Complete Mitu Application Implementation via 8-Agent Workflow | ~1768 |
 </claude-mem-context>

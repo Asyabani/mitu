@@ -1,6 +1,7 @@
-import { and, eq, gte, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { meetings, recordings, transcripts } from "@/db/schema";
+import { appDayEnd, appDayStart } from "@/lib/format";
 import type { z } from "zod";
 import type { searchQuerySchema } from "@/lib/validators";
 
@@ -19,11 +20,16 @@ const HEADLINE_OPTS = "MaxWords=30, MinWords=10, MaxFragments=2";
 
 function meetingFilters(params: SearchParams): SQL[] {
   const filters: SQL[] = [];
+  // Batas hari pada zona waktu aplikasi (WIB), bukan UTC.
   if (params.from) {
-    filters.push(gte(meetings.meetingDate, new Date(`${params.from}T00:00:00Z`)) as unknown as SQL);
+    filters.push(
+      gte(meetings.meetingDate, appDayStart(params.from)) as unknown as SQL,
+    );
   }
   if (params.to) {
-    filters.push(lte(meetings.meetingDate, new Date(`${params.to}T23:59:59Z`)) as unknown as SQL);
+    filters.push(
+      lte(meetings.meetingDate, appDayEnd(params.to)) as unknown as SQL,
+    );
   }
   if (params.tag) {
     filters.push(
@@ -59,6 +65,8 @@ export async function searchAll(
         ...filters,
       ),
     )
+    // Urutkan sebelum LIMIT — tanpa ini hasil ber-rank tertinggi bisa terbuang.
+    .orderBy(desc(sql`ts_rank(${meetings.search}, ${tsquery})`))
     .limit(50);
 
   const transcriptRows = await db
@@ -78,6 +86,7 @@ export async function searchAll(
         ...filters,
       ),
     )
+    .orderBy(desc(sql`ts_rank(${transcripts.search}, ${tsquery})`))
     .limit(50);
 
   const results: SearchResultItem[] = [

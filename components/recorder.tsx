@@ -13,8 +13,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { transcribeRequestInit } from "@/lib/transcription-language";
-
 import { createMeeting } from "@/app/actions";
 import { RecordLevelMeter } from "@/components/record-level-meter";
 import { RecordStatus } from "@/components/record-status";
@@ -35,8 +33,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { recordingPathname } from "@/lib/blob";
+import { recordingExtensionForMime, recordingPathname } from "@/lib/blob";
 import { formatBytes, formatDate, formatDuration } from "@/lib/format";
+import { fireTranscribe } from "@/lib/recording-client";
 
 export type RecorderMeetingOption = {
   id: string;
@@ -46,6 +45,8 @@ export type RecorderMeetingOption = {
 
 type RecorderProps = {
   meetings: RecorderMeetingOption[];
+  // Dari /record?meetingId= — rekaman langsung diarahkan ke meeting itu.
+  initialMeetingId?: string | null;
 };
 
 const NEW_MEETING_VALUE = "__new__";
@@ -63,10 +64,12 @@ type Phase =
 type SaveStep = "meeting" | "upload" | "confirm";
 
 // Recorder rekam cepat /record (docs/05 bagian 2-3, docs/06 bagian 4.6 + 5a).
-export function Recorder({ meetings }: RecorderProps) {
+export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [micDenied, setMicDenied] = useState(false);
-  const [targetValue, setTargetValue] = useState<string>(NEW_MEETING_VALUE);
+  const [targetValue, setTargetValue] = useState<string>(
+    initialMeetingId ?? NEW_MEETING_VALUE,
+  );
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [saveStep, setSaveStep] = useState<SaveStep>("meeting");
@@ -89,17 +92,21 @@ export function Recorder({ meetings }: RecorderProps) {
   const createdMeetingIdRef = useRef<string | null>(null);
 
   const isRecordingActive = phase === "recording" || phase === "paused";
+  // Blob juga hanya ada di memori selama saving/upload-error — tanpa guard,
+  // menutup tab di fase itu menghilangkan rekaman diam-diam.
+  const needsUnloadGuard =
+    isRecordingActive || phase === "saving" || phase === "upload-error";
 
   // Peringatkan sebelum tab ditutup saat merekam — chunks hanya ada di memori
   // (docs/05 bagian 2).
   useEffect(() => {
-    if (!isRecordingActive) return;
+    if (!needsUnloadGuard) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [isRecordingActive]);
+  }, [needsUnloadGuard]);
 
   // Bersihkan recorder, ticker, dan track mic saat unmount.
   useEffect(() => {
@@ -160,12 +167,27 @@ export function Recorder({ meetings }: RecorderProps) {
       return;
     }
 
-    const mimeType = MediaRecorder.isTypeSupported(PREFERRED_MIME_TYPE)
-      ? PREFERRED_MIME_TYPE
-      : FALLBACK_MIME_TYPE;
-    mimeTypeRef.current = mimeType;
+    // Pilih mime yang benar-benar didukung; Safari tidak mendukung webm dan
+    // konstruktornya melempar bila dipaksa — biarkan browser memilih default
+    // (audio/mp4) bila keduanya tidak tersedia.
+    let mimeType: string | undefined;
+    if (MediaRecorder.isTypeSupported(PREFERRED_MIME_TYPE)) {
+      mimeType = PREFERRED_MIME_TYPE;
+    } else if (MediaRecorder.isTypeSupported(FALLBACK_MIME_TYPE)) {
+      mimeType = FALLBACK_MIME_TYPE;
+    }
 
-    const recorder = new MediaRecorder(mediaStream, { mimeType });
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType
+        ? new MediaRecorder(mediaStream, { mimeType })
+        : new MediaRecorder(mediaStream);
+    } catch {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      toast.error("Browser ini tidak mendukung perekaman audio.");
+      return;
+    }
+    mimeTypeRef.current = recorder.mimeType || mimeType || FALLBACK_MIME_TYPE;
     chunksRef.current = [];
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -271,14 +293,21 @@ export function Recorder({ meetings }: RecorderProps) {
       // 2. Client upload langsung ke Vercel Blob (docs/05 bagian 3).
       //    Pathname baru (timestamp) di tiap percobaan, aman untuk unggah ulang.
       setSaveStep("upload");
-      const blobResult = await upload(recordingPathname(meetingId), pending.blob, {
-        access: "private",
-        handleUploadUrl: "/api/recordings/upload",
-        contentType: mimeTypeRef.current,
-        clientPayload: JSON.stringify({ meetingId, durationSeconds }),
-        onUploadProgress: ({ percentage }) =>
-          setUploadProgress(Math.round(percentage)),
-      });
+      const blobResult = await upload(
+        recordingPathname(
+          meetingId,
+          recordingExtensionForMime(mimeTypeRef.current),
+        ),
+        pending.blob,
+        {
+          access: "private",
+          handleUploadUrl: "/api/recordings/upload",
+          contentType: mimeTypeRef.current,
+          clientPayload: JSON.stringify({ meetingId, durationSeconds }),
+          onUploadProgress: ({ percentage }) =>
+            setUploadProgress(Math.round(percentage)),
+        },
+      );
 
       // 3. Konfirmasi eksplisit — idempoten terhadap blob_pathname
       //    (docs/04 bagian 3.1b).
@@ -292,6 +321,7 @@ export function Recorder({ meetings }: RecorderProps) {
           pathname: blobResult.pathname,
           sizeBytes: pending.blob.size,
           durationSeconds,
+          mimeType: mimeTypeRef.current,
         }),
       });
       if (!res.ok) throw new Error(`Konfirmasi gagal (HTTP ${res.status})`);
@@ -299,12 +329,7 @@ export function Recorder({ meetings }: RecorderProps) {
 
       // 4. Picu transkripsi tanpa menunggu hasil (bisa sampai 5 menit);
       //    status dipantau lewat polling di RecordStatus.
-      void fetch(
-        `/api/recordings/${confirmed.id}/transcribe`,
-        transcribeRequestInit(),
-      ).catch(() => {
-        // Diabaikan; polling menampilkan status akhir.
-      });
+      void fireTranscribe(confirmed.id);
 
       pendingRef.current = null;
       setRecordingId(confirmed.id);

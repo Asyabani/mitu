@@ -7,5 +7,6 @@
 
 | ID | Time | T | Title | Read |
 |----|------|---|-------|------|
+| #869 | 6:09 PM | 🔴 | Webhook/Confirm Race Condition Creates Duplicate Recording Rows | ~1627 |
 | #837 | 5:39 PM | 🟣 | Complete Mitu Application Implementation via 8-Agent Workflow | ~1768 |
 </claude-mem-context>

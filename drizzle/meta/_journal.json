@@ -15,6 +15,13 @@
       "when": 1787307958081,
       "tag": "0001_pg-trgm",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787310645390,
+      "tag": "0002_recordings-idempotency",
+      "breakpoints": true
     }
   ]
 }

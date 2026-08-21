@@ -21,7 +21,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { formatDate } from "@/lib/format";
+import { appDayStart, formatDate, todayIsoDateApp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -30,9 +30,17 @@ const HOURS_FMT = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
 
 async function loadDashboard() {
   const db = getDb();
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  // Batas bulan dihitung pada zona waktu aplikasi (WIB) — di Vercel, zona
+  // server adalah UTC sehingga new Date(y, m, 1) bergeser 7 jam.
+  const [yearStr, monthStr] = todayIsoDateApp().split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const monthStart = appDayStart(`${yearStr}-${monthStr}-01`);
+  const nextMonthStart = appDayStart(
+    month === 12
+      ? `${year + 1}-01-01`
+      : `${yearStr}-${String(month + 1).padStart(2, "0")}-01`,
+  );
 
   const [
     recentMeetings,
@@ -88,10 +96,7 @@ async function loadDashboard() {
 type DashboardData = Awaited<ReturnType<typeof loadDashboard>>;
 
 function todayIsoDate(): string {
-  const now = new Date();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${m}-${d}`;
+  return todayIsoDateApp();
 }
 
 function PageHeader() {

@@ -89,13 +89,19 @@ export const recordings = pgTable(
       .notNull()
       .references(() => meetings.id, { onDelete: "cascade" }),
     blobUrl: text("blob_url").notNull(),
-    blobPathname: text("blob_pathname").notNull(),
+    // UNIQUE: idempotensi jalur ganda onUploadCompleted vs /api/recordings/confirm.
+    blobPathname: text("blob_pathname").notNull().unique(),
     mimeType: text("mime_type"),
     sizeBytes: bigint("size_bytes", { mode: "number" }),
     durationSeconds: integer("duration_seconds"),
     status: text("status", { enum: RECORDING_STATUSES })
       .notNull()
       .default("uploaded"),
+    // Diisi saat klaim transkripsi; dipakai untuk merebut kembali status
+    // 'transcribing' yang basi (function mati sebelum sempat update status).
+    transcribingStartedAt: timestamp("transcribing_started_at", {
+      withTimezone: true,
+    }),
     errorMessage: text("error_message"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

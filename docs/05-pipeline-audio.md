@@ -100,7 +100,7 @@ const result = await upload(
 
 Sisi server, `POST /api/recordings/upload` memakai `handleUpload` dari `@vercel/blob/client`:
 
-- `onBeforeGenerateToken`: validasi `clientPayload` dengan Zod (`meetingId` UUID + `durationSeconds` opsional), pastikan `meetingId` ada di tabel `meetings`, cross-check pathname berprefix `recordings/{meetingId}/`, batasi `allowedContentTypes` ke `['audio/webm', 'audio/webm;codecs=opus']`, sisipkan `meetingId` + `durationSeconds` ke `tokenPayload`.
+- `onBeforeGenerateToken`: validasi `clientPayload` dengan Zod (`meetingId` UUID + `durationSeconds` opsional), pastikan `meetingId` ada di tabel `meetings`, cross-check pathname berprefix `recordings/{meetingId}/`, batasi `allowedContentTypes` ke `['audio/webm', 'audio/webm;codecs=opus', 'audio/*']` (wildcard untuk Safari yang merekam `audio/mp4`), sisipkan `meetingId` + `durationSeconds` ke `tokenPayload`.
 - `onUploadCompleted`: buat row `recordings` dengan `meeting_id`, `blob_url`, `blob_pathname`, `mime_type`, `size_bytes`, dan `status` default `'uploaded'`. `duration_seconds` dikirim client (dihitung dari timer perekaman) lewat `clientPayload`.
 
 Catatan penting:

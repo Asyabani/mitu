@@ -7,5 +7,7 @@
 
 | ID | Time | T | Title | Read |
 |----|------|---|-------|------|
+| #880 | 6:13 PM | 🔴 | Implemented Range Header Support for Audio Streaming | ~786 |
+| #866 | 6:07 PM | 🔴 | Three Additional Critical Bugs Confirmed: Range Support, Tag Deletion, Zod Schema Issues | ~1609 |
 | #837 | 5:39 PM | 🟣 | Complete Mitu Application Implementation via 8-Agent Workflow | ~1768 |
 </claude-mem-context>

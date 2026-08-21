@@ -12,7 +12,14 @@ export const createMeetingSchema = z.object({
 
 export const updateMeetingSchema = createMeetingSchema
   .partial()
-  .extend({ id: z.uuid() });
+  .extend({
+    id: z.uuid(),
+    // .partial() TIDAK menonaktifkan .default() di Zod v4 — tanpa override ini
+    // field yang absen tetap ter-parse menjadi [] dan menghapus data yang ada
+    // (tag/participants terhapus diam-diam pada setiap edit).
+    participants: z.array(z.string().min(1)).optional(),
+    tagIds: z.array(z.uuid()).optional(),
+  });
 
 export const deleteMeetingSchema = z.object({ id: z.uuid() });
 

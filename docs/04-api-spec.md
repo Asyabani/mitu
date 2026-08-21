@@ -149,7 +149,7 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 
 - **Tujuan:** endpoint tunggal protokol client upload Vercel Blob — file audio pergi langsung dari browser ke Blob tanpa melewati function.
 - **Mekanisme:** handler memanggil `handleUpload` dari `@vercel/blob/client` dan melayani dua jenis panggilan pada path yang sama:
-  1. **Token generation** — browser (fungsi `upload` dengan `handleUploadUrl: '/api/recordings/upload'`) meminta token; server memvalidasi `clientPayload` dengan Zod (`meetingId` + `durationSeconds`), memastikan `meetingId` ada di tabel `meetings`, melakukan cross-check bahwa pathname berprefix `recordings/{meetingId}/`, membatasi `allowedContentTypes: ['audio/webm', 'audio/webm;codecs=opus']`, dan menetapkan `access: 'private'` serta pathname `recordings/{meetingId}/{timestamp}.webm`.
+  1. **Token generation** — browser (fungsi `upload` dengan `handleUploadUrl: '/api/recordings/upload'`) meminta token; server memvalidasi `clientPayload` dengan Zod (`meetingId` + `durationSeconds`), memastikan `meetingId` ada di tabel `meetings`, melakukan cross-check bahwa pathname berprefix `recordings/{meetingId}/`, membatasi `allowedContentTypes: ['audio/webm', 'audio/webm;codecs=opus', 'audio/*']` (wildcard menutup Safari yang merekam `audio/mp4`), dan menetapkan `access: 'private'` serta pathname `recordings/{meetingId}/{timestamp}.{ext}` (ekstensi mengikuti mime: webm/m4a/ogg).
   2. **Callback `onUploadCompleted`** — dipanggil Vercel setelah file mendarat di Blob; server membuat row `recordings` dengan `blob_url`, `blob_pathname`, `mime_type`, `size_bytes`, `duration_seconds` (dari `clientPayload`), dan `status = 'uploaded'`.
 - **Request body:** dikelola protokol `@vercel/blob/client` (jangan dikonstruksi manual). `clientPayload` wajib lolos `z.object({ meetingId: z.string().uuid(), durationSeconds: z.number().int().positive().optional() })`.
 - **Response sukses (token generation):**
@@ -174,7 +174,7 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 ### 3.1b POST /api/recordings/confirm
 
 - **Tujuan:** konfirmasi eksplisit dari client setelah `upload()` resolve — fallback untuk lingkungan di mana callback `onUploadCompleted` tidak sampai (terutama pengembangan lokal). Idempoten terhadap `blob_pathname`: jika row `recordings` untuk pathname itu sudah dibuat `onUploadCompleted`, kembalikan row yang ada; jika belum, buat row baru berstatus `uploaded`.
-- **Request body (Zod):** `{ meetingId: uuid, url: string, pathname: string, sizeBytes?: number, durationSeconds?: number (int positif) }`; pathname wajib berprefix `recordings/{meetingId}/`.
+- **Request body (Zod):** `{ meetingId: uuid, url: string, pathname: string, sizeBytes?: number, durationSeconds?: number (int positif), mimeType?: string }`; pathname wajib berprefix `recordings/{meetingId}/`. Idempotensi dijaga `UNIQUE(blob_pathname)` + `INSERT ... ON CONFLICT DO NOTHING` (race dengan `onUploadCompleted` aman).
 - **Response sukses:**
 
 ```json
@@ -195,7 +195,7 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 
 - **Tujuan:** menjalankan transkripsi rekaman (F3) dengan `experimental_transcribe` (model `whisper-1` via `@ai-sdk/openai`, `language: 'id'`).
 - **Konfigurasi:** `export const maxDuration = 300;` di file route.
-- **Idempoten:** hanya boleh berjalan dari `status` `uploaded` atau `failed`. Bila `status` sudah `transcribing` atau `transcribed`, kembalikan **409** tanpa efek apa pun.
+- **Idempoten:** hanya boleh berjalan dari `status` `uploaded` atau `failed`. Bila `status` sudah `transcribing` atau `transcribed`, kembalikan **409** tanpa efek apa pun. Klaim status dilakukan **atomik** (satu `UPDATE ... WHERE status IN ('uploaded','failed') RETURNING`) sehingga dua request bersamaan tidak bisa sama-sama lolos; pengecualian: klaim `transcribing` yang **basi** (`transcribing_started_at` > 10 menit lalu — function mati tanpa sempat menulis status akhir) boleh direbut ulang.
 - **Alur:** set `status = 'transcribing'` → unduh audio dari Blob → transkripsi → insert row `transcripts` (`text`, `segments` `[{start, end, text}]` dalam detik, `language`, `model`) → set `status = 'transcribed'`. Bila gagal: `status = 'failed'` + isi `error_message`.
 - **Request:** tanpa body.
 - **Response sukses (200):**

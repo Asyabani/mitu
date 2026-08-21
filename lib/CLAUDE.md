@@ -7,6 +7,8 @@
 
 | ID | Time | T | Title | Read |
 |----|------|---|-------|------|
+| #866 | 6:07 PM | 🔴 | Three Additional Critical Bugs Confirmed: Range Support, Tag Deletion, Zod Schema Issues | ~1609 |
+| #860 | 6:02 PM | 🔴 | Timezone Bug Confirmed: Dates Display 7 Hours Behind in Production for Indonesian Users | ~986 |
 | #839 | 5:39 PM | 🟣 | Transcription Language Preference Integration Helper | ~406 |
 | #811 | 5:24 PM | 🔴 | Comprehensive Code and Documentation Cross-Reference Review | ~753 |
 | #809 | 5:23 PM | 🔴 | Validators File Review | ~296 |

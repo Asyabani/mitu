@@ -17,7 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate } from "@/lib/format";
+import { appDayEnd, appDayStart, formatDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -45,8 +45,9 @@ export default async function MeetingsPage({
 
   const conds = [];
   if (q) conds.push(ilike(meetings.title, `%${q}%`));
-  if (from) conds.push(gte(meetings.meetingDate, new Date(`${from}T00:00:00`)));
-  if (to) conds.push(lte(meetings.meetingDate, new Date(`${to}T23:59:59.999`)));
+  // Batas hari dihitung pada zona waktu aplikasi (WIB), bukan zona server.
+  if (from) conds.push(gte(meetings.meetingDate, appDayStart(from)));
+  if (to) conds.push(lte(meetings.meetingDate, appDayEnd(to)));
 
   const [rows, allTags] = await Promise.all([
     db.query.meetings.findMany({
