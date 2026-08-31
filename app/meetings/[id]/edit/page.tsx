@@ -13,7 +13,8 @@ import { Separator } from "@/components/ui/separator";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Edit Meeting — Mitu" };
+// Sufiks "— Mitu" ditambahkan otomatis oleh title.template di root layout.
+export const metadata = { title: "Edit Meeting" };
 
 export default async function EditMeetingPage({
   params,

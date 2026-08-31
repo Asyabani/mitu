@@ -102,7 +102,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Brand />
         <Link
           href="/meetings/new"
-          className={buttonVariants({ variant: "default", size: "sm" })}
+          className={cn(buttonVariants({ variant: "default", size: "sm" }))}
         >
           <Plus aria-hidden="true" />
           Meeting Baru

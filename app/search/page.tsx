@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +65,9 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   const parsed = searchQuerySchema.safeParse(raw);
   let results: SearchResultItem[] | null = null;
   let searchFailed = false;
+  // Parameter tidak lolos validasi (praktisnya: from/to bukan tanggal ISO).
+  // Tanpa cabang sendiri, halaman diam-diam menampilkan "tidak ada hasil".
+  const invalidParams = !parsed.success;
 
   if (parsed.success) {
     try {
@@ -154,6 +158,21 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
             Cari di judul, catatan, dan transkrip.
           </p>
         </div>
+      ) : invalidParams ? (
+        <div
+          role="alert"
+          className="flex flex-col items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4"
+        >
+          <p className="text-sm text-destructive">
+            Filter tanggal tidak valid. Perbaiki tanggal lalu cari lagi.
+          </p>
+          <Link
+            href={`/search?q=${encodeURIComponent(raw.q ?? "")}`}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+          >
+            Cari Tanpa Filter Tanggal
+          </Link>
+        </div>
       ) : searchFailed ? (
         <div
           role="alert"
@@ -162,7 +181,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
           <p className="text-sm text-destructive">Pencarian gagal. Coba lagi.</p>
           <Link
             href={buildRetryHref(raw)}
-            className={buttonVariants({ variant: "outline", size: "sm" })}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
           >
             Coba Lagi
           </Link>

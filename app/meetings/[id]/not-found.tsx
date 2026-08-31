@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export default function MeetingNotFound() {
   return (
@@ -10,10 +11,10 @@ export default function MeetingNotFound() {
       <p className="text-sm text-muted-foreground">
         Meeting mungkin sudah dihapus atau tautannya keliru.
       </p>
-      <Button variant="outline" render={<Link href="/meetings" />}>
+      <Link href="/meetings" className={cn(buttonVariants({ variant: "outline" }))}>
         <ArrowLeft />
         Kembali ke daftar meeting
-      </Button>
+      </Link>
     </div>
   );
 }

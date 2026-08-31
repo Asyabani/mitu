@@ -6,7 +6,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { meetings } from "@/db/schema";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -18,6 +18,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { appDayEnd, appDayStart, formatDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,62 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 function firstString(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? "";
   return value ?? "";
+}
+
+function loadMeetings({
+  q,
+  from,
+  to,
+}: {
+  q: string;
+  from: string;
+  to: string;
+}) {
+  const db = getDb();
+
+  const conds = [];
+  if (q) conds.push(ilike(meetings.title, `%${q}%`));
+  // Batas hari dihitung pada zona waktu aplikasi (WIB), bukan zona server.
+  if (from) conds.push(gte(meetings.meetingDate, appDayStart(from)));
+  if (to) conds.push(lte(meetings.meetingDate, appDayEnd(to)));
+
+  return Promise.all([
+    db.query.meetings.findMany({
+      where: conds.length > 0 ? and(...conds) : undefined,
+      orderBy: [desc(meetings.meetingDate)],
+      with: {
+        meetingTags: { with: { tag: true } },
+        recordings: { columns: { id: true } },
+        summary: { columns: { id: true } },
+      },
+    }),
+    db.query.tags.findMany({
+      orderBy: (t, { asc }) => [asc(t.name)],
+    }),
+  ]);
+}
+
+// Error state daftar meeting (docs/06 bagian 4.3).
+function MeetingsLoadError() {
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 sm:p-6">
+      <h1 className="text-2xl font-semibold tracking-tight">Meeting</h1>
+      <div
+        role="alert"
+        className="flex flex-col items-center gap-4 rounded-xl border border-destructive/30 bg-destructive/10 px-6 py-10 text-center"
+      >
+        <p className="text-sm font-medium text-destructive">
+          Gagal memuat daftar meeting.
+        </p>
+        <Link
+          href="/meetings"
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+        >
+          Coba Lagi
+        </Link>
+      </div>
+    </div>
+  );
 }
 
 export default async function MeetingsPage({
@@ -41,28 +98,13 @@ export default async function MeetingsPage({
   const to = DATE_RE.test(firstString(sp.to)) ? firstString(sp.to) : "";
   const hasFilter = Boolean(q || tagId || from || to);
 
-  const db = getDb();
-
-  const conds = [];
-  if (q) conds.push(ilike(meetings.title, `%${q}%`));
-  // Batas hari dihitung pada zona waktu aplikasi (WIB), bukan zona server.
-  if (from) conds.push(gte(meetings.meetingDate, appDayStart(from)));
-  if (to) conds.push(lte(meetings.meetingDate, appDayEnd(to)));
-
-  const [rows, allTags] = await Promise.all([
-    db.query.meetings.findMany({
-      where: conds.length > 0 ? and(...conds) : undefined,
-      orderBy: [desc(meetings.meetingDate)],
-      with: {
-        meetingTags: { with: { tag: true } },
-        recordings: { columns: { id: true } },
-        summary: { columns: { id: true } },
-      },
-    }),
-    db.query.tags.findMany({
-      orderBy: (t, { asc }) => [asc(t.name)],
-    }),
-  ]);
+  let rows: Awaited<ReturnType<typeof loadMeetings>>[0];
+  let allTags: Awaited<ReturnType<typeof loadMeetings>>[1];
+  try {
+    [rows, allTags] = await loadMeetings({ q, from, to });
+  } catch {
+    return <MeetingsLoadError />;
+  }
 
   const list = tagId
     ? rows.filter((m) => m.meetingTags.some((mt) => mt.tagId === tagId))
@@ -72,10 +114,10 @@ export default async function MeetingsPage({
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Meeting</h1>
-        <Button render={<Link href="/meetings/new" />}>
+        <Link href="/meetings/new" className={cn(buttonVariants())}>
           <Plus />
           Meeting Baru
-        </Button>
+        </Link>
       </div>
 
       <form
@@ -122,9 +164,12 @@ export default async function MeetingsPage({
           Terapkan
         </Button>
         {hasFilter && (
-          <Button variant="ghost" render={<Link href="/meetings" />}>
+          <Link
+            href="/meetings"
+            className={cn(buttonVariants({ variant: "ghost" }))}
+          >
             Hapus Filter
-          </Button>
+          </Link>
         )}
       </form>
 
@@ -136,14 +181,17 @@ export default async function MeetingsPage({
               : "Belum ada meeting."}
           </p>
           {hasFilter ? (
-            <Button variant="outline" render={<Link href="/meetings" />}>
+            <Link
+              href="/meetings"
+              className={cn(buttonVariants({ variant: "outline" }))}
+            >
               Hapus Filter
-            </Button>
+            </Link>
           ) : (
-            <Button render={<Link href="/meetings/new" />}>
+            <Link href="/meetings/new" className={cn(buttonVariants())}>
               <Plus />
               Meeting Baru
-            </Button>
+            </Link>
           )}
         </div>
       ) : (

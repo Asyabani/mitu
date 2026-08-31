@@ -11,8 +11,9 @@ import {
   type MeetingDetailData,
 } from "@/components/meeting-detail-tabs";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -96,13 +97,13 @@ export default async function MeetingDetailPage({
           <h1 className="text-2xl font-semibold tracking-tight">
             {meeting.title}
           </h1>
-          <Button
-            variant="outline"
-            render={<Link href={`/meetings/${meeting.id}/edit`} />}
+          <Link
+            href={`/meetings/${meeting.id}/edit`}
+            className={cn(buttonVariants({ variant: "outline" }))}
           >
             <Pencil />
             Edit
-          </Button>
+          </Link>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">

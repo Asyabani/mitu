@@ -17,8 +17,9 @@ import {
   MeetingSummaryTab,
   type MeetingSummaryData,
 } from "@/components/meeting-summary-tab";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 export type MeetingDetailData = {
   id: string;
@@ -88,24 +89,26 @@ export function MeetingDetailTabs({
         {meeting.notesMd?.trim() ? (
           <div className="flex flex-col gap-3">
             <div className="flex justify-end">
-              <Button
-                variant="outline"
-                size="sm"
-                render={<Link href={`/meetings/${meeting.id}/edit`} />}
+              <Link
+                href={`/meetings/${meeting.id}/edit`}
+                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
               >
                 <Pencil />
                 Edit Catatan
-              </Button>
+              </Link>
             </div>
             <MeetingMarkdown content={meeting.notesMd} />
           </div>
         ) : (
           <div className="flex flex-col items-center gap-3 py-10 text-center">
             <p className="text-sm text-muted-foreground">Belum ada catatan.</p>
-            <Button render={<Link href={`/meetings/${meeting.id}/edit`} />}>
+            <Link
+              href={`/meetings/${meeting.id}/edit`}
+              className={cn(buttonVariants())}
+            >
               <Pencil />
               Tulis Catatan
-            </Button>
+            </Link>
           </div>
         )}
       </TabsContent>
@@ -123,12 +126,13 @@ export function MeetingDetailTabs({
         ) : (
           <div className="flex flex-col items-center gap-3 py-10 text-center">
             <p className="text-sm text-muted-foreground">Belum ada rekaman.</p>
-            <Button
-              render={<Link href={`/record?meetingId=${meeting.id}`} />}
+            <Link
+              href={`/record?meetingId=${meeting.id}`}
+              className={cn(buttonVariants())}
             >
               <Mic />
               Rekam untuk Meeting Ini
-            </Button>
+            </Link>
           </div>
         )}
       </TabsContent>

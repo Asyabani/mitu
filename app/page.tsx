@@ -127,13 +127,13 @@ function EmptyState() {
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
-        <Link href="/meetings/new" className={buttonVariants()}>
+        <Link href="/meetings/new" className={cn(buttonVariants())}>
           <Plus aria-hidden="true" />
           Meeting Baru
         </Link>
         <Link
           href="/record"
-          className={buttonVariants({ variant: "destructive" })}
+          className={cn(buttonVariants({ variant: "destructive" }))}
         >
           <Mic aria-hidden="true" />
           Rekam
@@ -192,7 +192,7 @@ function RecentMeetings({
         <CardAction>
           <Link
             href="/meetings"
-            className={buttonVariants({ variant: "ghost", size: "sm" })}
+            className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
           >
             Lihat semua
             <ArrowRight aria-hidden="true" />

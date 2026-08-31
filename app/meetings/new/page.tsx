@@ -3,7 +3,8 @@ import { MeetingForm } from "@/components/meeting-form";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Meeting Baru — Mitu" };
+// Sufiks "— Mitu" ditambahkan otomatis oleh title.template di root layout.
+export const metadata = { title: "Meeting Baru" };
 
 export default async function NewMeetingPage() {
   const db = getDb();

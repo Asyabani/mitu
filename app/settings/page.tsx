@@ -7,7 +7,8 @@ import { SettingsTags } from "@/components/settings-tags";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Pengaturan — Mitu",
+  // Sufiks "— Mitu" ditambahkan otomatis oleh title.template di root layout.
+  title: "Pengaturan",
 };
 
 export default async function SettingsPage() {
