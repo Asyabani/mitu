@@ -77,8 +77,10 @@ export const meetingSummaryAiSchema = z.object({
   actionItems: z.array(
     z.object({
       description: z.string(),
-      assignee: z.string().optional(),
-      dueDate: z.iso.date().optional(),
+      // nullish, bukan optional: model kerap mengirim null eksplisit alih-alih
+      // menghilangkan key — tanpa ini seluruh ringkasan gagal divalidasi.
+      assignee: z.string().nullish(),
+      dueDate: z.iso.date().nullish(),
     }),
   ),
 });

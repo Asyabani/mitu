@@ -32,6 +32,19 @@ function jsonError(status: number, code: string, message: string) {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Tanpa guard ini, handleUpload melempar pesan SDK berbahasa Inggris sebagai
+  // 500 — dan @vercel/blob/client membuang body respons, sehingga perekam hanya
+  // melihat "Failed to retrieve the client token" tanpa sebabnya.
+  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    return jsonError(
+      503,
+      "BLOB_NOT_CONFIGURED",
+      "Penyimpanan rekaman belum dikonfigurasi: BLOB_READ_WRITE_TOKEN kosong. " +
+        "Hubungkan Vercel Blob store lalu jalankan `vercel env pull .env.development.local`. " +
+        "Mengulang unggahan tidak akan berhasil sampai itu beres.",
+    );
+  }
+
   let body: HandleUploadBody;
   try {
     body = (await request.json()) as HandleUploadBody;

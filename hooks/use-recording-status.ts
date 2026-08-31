@@ -64,6 +64,9 @@ export function useRecordingStatus(recordingId: string | null) {
 
   useEffect(() => {
     if (!recordingId) return;
+    // Sesi polling baru: lepas kunci terminal supaya id yang sama masih bisa
+    // dipantau lagi (mis. rekam ulang lalu kembali ke rekaman ini).
+    terminalForRef.current = null;
     // Fetch pertama dijalankan lewat callback timer (tick berikutnya) agar
     // setState hanya terjadi di callback async, bukan sinkron di badan effect.
     const kickoff = setTimeout(() => void fetchOnce(), 0);

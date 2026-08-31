@@ -37,6 +37,50 @@ import { recordingExtensionForMime, recordingPathname } from "@/lib/blob";
 import { formatBytes, formatDate, formatDuration } from "@/lib/format";
 import { fireTranscribe } from "@/lib/recording-client";
 
+const UPLOAD_ERROR_FALLBACK = "Unggahan gagal. Coba lagi.";
+
+// @vercel/blob/client membuang body respons saat permintaan token gagal — yang
+// sampai ke sini hanya "Failed to retrieve the client token". Jadi alasan
+// sebenarnya ditanyakan sekali lagi ke route yang sama (hanya di jalur error;
+// pembuatan token tidak menulis apa pun ke database).
+async function serverUploadError(meetingId: string): Promise<string | null> {
+  try {
+    const res = await fetch("/api/recordings/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "blob.generate-client-token",
+        payload: {
+          pathname: recordingPathname(meetingId),
+          callbackUrl: "/api/recordings/upload",
+          clientPayload: JSON.stringify({ meetingId }),
+          multipart: false,
+        },
+      }),
+    });
+    if (res.ok) return null;
+    const body = (await res.json()) as { error?: { message?: string } };
+    return body.error?.message ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function describeUploadFailure(
+  err: unknown,
+  meetingId: string,
+): Promise<string> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "Kamu sedang offline. Sambungkan internet lalu coba lagi.";
+  }
+  const fromServer = await serverUploadError(meetingId);
+  if (fromServer) return fromServer;
+  if (err instanceof Error && err.message) {
+    return `Unggahan gagal: ${err.message}`;
+  }
+  return UPLOAD_ERROR_FALLBACK;
+}
+
 export type RecorderMeetingOption = {
   id: string;
   title: string;
@@ -76,6 +120,7 @@ export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [savedMeetingId, setSavedMeetingId] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState(UPLOAD_ERROR_FALLBACK);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -338,7 +383,9 @@ export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
     } catch (err) {
       console.error("[recorder] upload gagal:", err);
       setPhase("upload-error");
-      toast.error("Unggahan gagal. Periksa koneksi lalu coba lagi.");
+      const message = await describeUploadFailure(err, meetingId);
+      setUploadError(message);
+      toast.error(message);
     }
   }
 
@@ -540,7 +587,7 @@ export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
                 className="mt-0.5 size-4 shrink-0"
                 aria-hidden="true"
               />
-              <p>Unggahan gagal. Periksa koneksi lalu coba lagi.</p>
+              <p>{uploadError}</p>
             </div>
             <p className="text-center text-sm text-muted-foreground">
               Rekaman {formatDuration(pendingRef.current.durationSeconds)} (
