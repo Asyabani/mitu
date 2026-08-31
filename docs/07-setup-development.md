@@ -143,15 +143,32 @@ Langkah ini boleh dilewati sepenuhnya. Tanpa `BLOB_READ_WRITE_TOKEN`, aplikasi o
 
 Karena driver lokal tidak memakai webhook, `onUploadCompleted` tidak relevan — jadi tidak perlu tunnel untuk menguji alur unggah di `localhost`.
 
-## Langkah 7 — Kunci AI
+## Langkah 7 — AI: transkripsi & ringkasan
 
-Transkripsi dan ringkasan memilih provider berdasarkan kunci yang tersedia. **Kunci provider langsung tidak butuh akun Vercel** — ini jalur yang dipakai bila Mitu dijalankan tanpa Vercel sama sekali:
+Keduanya memilih backend sendiri menurut urutan yang sama: pilihan eksplisit lewat env → kunci provider langsung → AI Gateway → **jalur tanpa biaya tambahan**. Artinya langkah ini boleh dilewati sepenuhnya; tanpa kunci apa pun, keduanya tetap bekerja.
 
-1. **OPENAI_API_KEY** — transkripsi `whisper-1`. Buat di platform.openai.com → **API keys**. Bila terisi, `@ai-sdk/openai` dipanggil langsung tanpa melewati Gateway.
-2. **ANTHROPIC_API_KEY** — ringkasan meeting. Buat di console.anthropic.com. Bila terisi, `@ai-sdk/anthropic` dipanggil langsung dengan model `claude-sonnet-5`.
-3. **AI_GATEWAY_API_KEY** — alternatif untuk keduanya lewat Vercel AI Gateway (string model `anthropic/claude-sonnet-5` dan `openai/whisper-1`). Buat di dashboard Vercel → **AI Gateway** → **API Keys**. Hanya dipakai bila kunci provider langsung di atas kosong.
+### Jalur tanpa biaya tambahan (default)
 
-Bila tidak ada satu pun kunci yang cocok untuk sebuah tugas, permintaan gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi — bukan error mentah dari SDK.
+**Transkripsi — whisper lokal.** Model dijalankan di mesin sendiri lewat [uv](https://docs.astral.sh/uv/), tanpa API dan tanpa biaya per menit; audio tidak pernah meninggalkan mesin. Satu-satunya prasyarat adalah `uv` terpasang — `faster-whisper` membawa dekoder audionya sendiri, jadi `ffmpeg` sistem tidak diperlukan.
+
+```bash
+# unduh model sekali di depan (opsional; kalau tidak, terjadi saat transkripsi pertama)
+uv run --with faster-whisper python -c "
+from faster_whisper import WhisperModel
+WhisperModel('small', device='cpu', compute_type='int8')"
+```
+
+Model `small` ≈ 480 MB. Pakai `WHISPER_MODEL=base` bila disk terbatas, atau `medium`/`large-v3` bila ingin lebih akurat dan sanggup menanggung waktunya. Bila unduhan macet di 0 byte, set `HF_HUB_DISABLE_XET=1` — backend Xet milik Hugging Face bisa menggantung di sebagian jaringan.
+
+**Ringkasan — Claude Code CLI.** Memakai langganan Claude Code yang sudah ada, bukan API Anthropic yang ditagih terpisah. Prasyarat: `claude` terpasang dan sudah login. Rinciannya di 05-pipeline-audio.md bagian 5b, termasuk batasannya — jalur ini tidak akan bekerja di deployment.
+
+### Jalur berbayar (opsional)
+
+1. **OPENAI_API_KEY** — transkripsi `whisper-1` lewat API. Buat di platform.openai.com → **API keys**. Jauh lebih cepat dari model lokal, tetapi menolak berkas di atas 25 MB dan ditagih per menit audio.
+2. **ANTHROPIC_API_KEY** — ringkasan lewat API Anthropic. Buat di console.anthropic.com. **Langganan Claude Max/Pro tidak memberikan akses API** — penagihannya terpisah.
+3. **AI_GATEWAY_API_KEY** — alternatif untuk keduanya lewat Vercel AI Gateway. Buat di dashboard Vercel → **AI Gateway** → **API Keys**.
+
+Bila sebuah backend dipilih eksplisit lewat `TRANSCRIPTION_BACKEND`/`SUMMARY_BACKEND` tetapi kuncinya kosong, permintaan gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi — bukan error mentah dari SDK.
 
 Tambahkan keduanya ke project (ulangi per environment saat diminta prompt — minimal development dan production):
 
@@ -226,13 +243,17 @@ Dua item terakhir baru bisa dites setelah Fase 2 terimplementasi; saat setup awa
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob store — otomatis saat store di-connect | Upload & baca file audio rekaman (private). Kosong → driver penyimpanan `local` | dev, preview, prod |
 | `RECORDING_STORAGE` | Diisi manual; opsional | Memaksa driver penyimpanan: `local` atau `vercel-blob`. Kosong → dipilih dari ada/tidaknya `BLOB_READ_WRITE_TOKEN` | dev |
 | `RECORDING_STORAGE_DIR` | Diisi manual; opsional | Direktori driver `local`; default `.data` di root proyek | dev |
-| `OPENAI_API_KEY` | platform.openai.com | Transkripsi `whisper-1`, dipanggil langsung tanpa Gateway | dev, preview, prod |
-| `ANTHROPIC_API_KEY` | console.anthropic.com | Ringkasan & action items (`claude-sonnet-5`), dipanggil langsung tanpa Gateway | dev, preview, prod |
-| `AI_GATEWAY_API_KEY` | Dashboard Vercel → AI Gateway | Alternatif kedua kunci di atas lewat Vercel AI Gateway | dev, preview, prod |
+| `TRANSCRIPTION_BACKEND` | Diisi manual; opsional | Memaksa backend transkripsi: `openai`, `gateway`, atau `local` | dev |
+| `OPENAI_API_KEY` | platform.openai.com | Transkripsi `whisper-1` lewat API, tanpa Gateway | dev, preview, prod |
+| `WHISPER_MODEL` / `WHISPER_COMPUTE_TYPE` / `WHISPER_TIMEOUT_MS` / `UV_BIN` | Diisi manual; opsional | Penyetelan backend transkripsi `local` | dev |
+| `SUMMARY_BACKEND` | Diisi manual; opsional | Memaksa backend ringkasan: `anthropic`, `gateway`, atau `claude-cli` | dev |
+| `ANTHROPIC_API_KEY` | console.anthropic.com | Ringkasan & action items (`claude-sonnet-5`) lewat API, tanpa Gateway | dev, preview, prod |
+| `CLAUDE_BIN` / `CLAUDE_CLI_MODEL` / `CLAUDE_CLI_TIMEOUT_MS` | Diisi manual; opsional | Penyetelan backend ringkasan `claude-cli` | dev |
+| `AI_GATEWAY_API_KEY` | Dashboard Vercel → AI Gateway | Alternatif untuk transkripsi maupun ringkasan | dev, preview, prod |
 
 Di setup Vercel, semua ditarik ke lokal dengan `vercel env pull .env.development.local`. Tanpa Vercel, tulis sendiri di `.env.development.local` — `.env.example` memuat daftar lengkapnya. Jangan menambah env var lain tanpa memperbarui dokumen ini dan 02-arsitektur.md.
 
-**Menjalankan Mitu tanpa Vercel sama sekali** cukup dengan: `DATABASE_URL` (Postgres Docker), `OPENAI_API_KEY`, dan `ANTHROPIC_API_KEY`. Penyimpanan rekaman jatuh ke driver `local` dengan sendirinya.
+**Menjalankan Mitu tanpa Vercel sama sekali** cukup dengan `DATABASE_URL` (Postgres Docker) — itu satu-satunya yang wajib. Penyimpanan rekaman jatuh ke driver `local`, transkripsi ke whisper lokal, dan ringkasan ke Claude Code CLI, semuanya dengan sendirinya. Prasyaratnya berpindah dari kunci API ke perkakas: `uv` untuk transkripsi dan `claude` yang sudah login untuk ringkasan.
 
 ## Troubleshooting Umum
 

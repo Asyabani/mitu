@@ -10,7 +10,9 @@ Aplikasi web pribadi untuk mencatat meeting kerja: catatan tulisan (markdown) da
 pnpm db:up && pnpm db:migrate && pnpm dev
 ```
 
-Yang dibutuhkan hanya `DATABASE_URL` (Postgres Docker), `OPENAI_API_KEY` (transkripsi), dan `ANTHROPIC_API_KEY` (ringkasan). Rekaman otomatis disimpan ke disk lokal.
+Yang **wajib** hanya `DATABASE_URL` (Postgres Docker). Tanpa kunci AI apa pun, rekaman disimpan ke disk lokal, transkripsi memakai whisper lokal (`uv` + faster-whisper), dan ringkasan memakai Claude Code CLI yang sudah login. Kunci API hanya mempercepat, bukan syarat.
+
+Catatan yang mudah salah: **langganan Claude Max/Pro bukan akses API** — `ANTHROPIC_API_KEY` ditagih terpisah. Dan Claude tidak bisa memproses audio sama sekali, jadi transkripsi selalu butuh whisper, lokal atau API.
 
 ## Peta dokumentasi
 
@@ -31,8 +33,9 @@ Yang dibutuhkan hanya `DATABASE_URL` (Postgres Docker), `OPENAI_API_KEY` (transk
 - Next.js 16 App Router + TypeScript strict + Tailwind v4 + shadcn/ui; package manager **pnpm**.
 - DB: Neon Postgres (Vercel Marketplace) + Drizzle ORM; koneksi via `getDb()` lazy biasa (fungsi, **bukan** Proxy); migrasi drizzle-kit dijalankan lewat dotenv-cli (drizzle-kit tidak memuat `.env.local`). `getDb()` memilih driver dari host `DATABASE_URL`: `*.neon.tech` → `neon-http` (produksi), host lain → `node-postgres` (dev lokal). Tipe `Db` tetap `NeonHttpDatabase` supaya kode aplikasi tidak memakai API di luar kemampuan produksi (mis. transaksi interaktif).
 - Audio: dua driver penyimpanan berkontrak sama di `lib/storage.ts`, dipilih otomatis oleh `storageDriver()` — ada `BLOB_READ_WRITE_TOKEN` → `vercel-blob` (client upload `@vercel/blob/client`, `access: 'private'`), tanpa itu → `local` (di-stream ke `.data/`). Kolom `blob_pathname` tetap kunci objek di kedua driver, jadi tabel dan daftar route tidak berubah. Playback selalu via `GET /api/recordings/[id]/audio`, tidak pernah static file.
-- AI: provider langsung didahulukan, Gateway hanya cadangan. Transkripsi whisper-1 (`@ai-sdk/openai`, `language: 'id'`) memakai `OPENAI_API_KEY`; ringkasan `generateObject` memakai `ANTHROPIC_API_KEY` (`@ai-sdk/anthropic`, `claude-sonnet-5`). Tanpa keduanya, jatuh ke AI Gateway (`AI_GATEWAY_API_KEY`); tanpa apa pun, gagal dengan pesan yang menyebut variabel yang harus diisi.
-- Batas transkripsi ≠ batas unggah: whisper-1 menolak berkas > 25 MB (≈ 25 menit), sementara unggahan diizinkan sampai `RECORDING_MAX_SIZE_BYTES` (500 MB). Rekaman panjang tetap tersimpan dan bisa diputar, hanya tidak bisa ditranskripsi.
+- AI: tiap tugas memilih backend lewat urutan yang sama — env eksplisit → kunci provider langsung → AI Gateway → jalur tanpa biaya tambahan. Transkripsi: `TRANSCRIPTION_BACKEND` → `OPENAI_API_KEY` → `AI_GATEWAY_API_KEY` → `local` (faster-whisper via `uv`, `scripts/transcribe_local.py`). Ringkasan: `SUMMARY_BACKEND` → `ANTHROPIC_API_KEY` → `AI_GATEWAY_API_KEY` → `claude-cli` (`claude -p` headless, memakai langganan Claude Code).
+- `claude-cli` bukan structured output: keluarannya teks, jadi `lib/summarize-claude-cli.ts` mengekstrak JSON terluar, memvalidasinya dengan `meetingSummaryAiSchema`, dan mencoba ulang sekali dengan menyebut kesalahan validasinya. Jalur ini hanya bekerja di mesin yang CLI-nya sudah login — jangan diandalkan bila kelak di-deploy.
+- Batas transkripsi ≠ batas unggah, dan bergantung backend: whisper-1 lewat API menolak berkas > 25 MB (≈ 25 menit), sedangkan whisper lokal tanpa batas (`transcriptionMaxBytes()` → `null`). Unggahan sendiri diizinkan sampai `RECORDING_MAX_SIZE_BYTES` (500 MB); rekaman panjang selalu bisa disimpan dan diputar.
 - Proteksi MVP: Vercel Deployment Protection mode **Vercel Authentication** (gratis semua plan); Clerk baru di Fase 5.
 - Route transkripsi: `export const maxDuration = 300`.
 

@@ -134,7 +134,9 @@ Catatan penting:
 
 ## 4. Transkripsi
 
-Dijalankan oleh `POST /api/recordings/[id]/transcribe` dengan AI SDK v6.
+Dijalankan oleh `POST /api/recordings/[id]/transcribe`. Backend dipilih `transcriptionBackend()` di `lib/ai.ts` menurut urutan: `TRANSCRIPTION_BACKEND` bila diisi eksplisit → `OPENAI_API_KEY` → `AI_GATEWAY_API_KEY` → **whisper lokal**. Jadi tanpa kunci apa pun, transkripsi tetap berjalan.
+
+### 4a. Backend API (`openai` / `gateway`) — AI SDK v6
 
 ```ts
 export const maxDuration = 300; // Fluid Compute; cukup untuk rekaman ~2 jam
@@ -166,13 +168,56 @@ Poin desain:
 - **Idempoten**: route mengembalikan 409 bila status `transcribing` atau `transcribed`, sehingga klik ganda atau retry otomatis tidak menduplikasi kerja; kolom `recording_id` di `transcripts` juga `UNIQUE` sebagai pengaman terakhir.
 - **Polling**: selama status `transcribing`, client memanggil `GET /api/recordings/[id]` tiap 3 detik untuk memperbarui UI; berhenti saat `transcribed` atau `failed`.
 - **Durasi**: `maxDuration = 300` (5 menit wall time) cukup untuk transkripsi rekaman ~2 jam karena whisper-1 memproses jauh lebih cepat dari real time.
-- **Opsi masa depan**: (a) bila Vercel AI Gateway sudah mendukung transkripsi audio, pindahkan pemanggilan ke Gateway agar satu kredensial (`AI_GATEWAY_API_KEY`) untuk semua AI; (b) bila kelak butuh antrean (banyak rekaman beruntun), evaluasi Vercel Queues (beta) sebagai pengganti trigger langsung dari browser.
+- **Opsi masa depan**: bila kelak butuh antrean (banyak rekaman beruntun), evaluasi Vercel Queues (beta) sebagai pengganti trigger langsung dari browser.
+
+### 4b. Backend `local` — faster-whisper di mesin sendiri
+
+Tanpa API, tanpa biaya per menit, dan audio tidak pernah meninggalkan mesin. `lib/transcribe-local.ts` menulis audio ke berkas sementara lalu menjalankan `scripts/transcribe_local.py` sebagai proses terpisah:
+
+```bash
+uv run --with faster-whisper python scripts/transcribe_local.py <audio> <bahasa>
+```
+
+Skrip mencetak satu objek JSON ke stdout (`text`, `language`, `duration`, `model`, `segments`); semua pesan lain diarahkan ke stderr agar stdout tetap bisa diparse. `uv` menyiapkan environment Python-nya sendiri, jadi tidak ada venv yang harus dikelola, dan `faster-whisper` membawa dekoder audionya sendiri sehingga `ffmpeg` sistem tidak diperlukan.
+
+| Env | Default | Keterangan |
+|---|---|---|
+| `WHISPER_MODEL` | `small` | `tiny`/`base` lebih cepat dan kecil; `medium`/`large-v3` lebih akurat tapi berat |
+| `WHISPER_COMPUTE_TYPE` | `int8` | Kuantisasi CPU; `float32` lebih akurat dan jauh lebih lambat |
+| `WHISPER_TIMEOUT_MS` | `1800000` | Jaring pengaman 30 menit; proses dibunuh bila lewat |
+| `UV_BIN` | `uv` | Path `uv` bila tidak ada di PATH |
+
+Perbedaan penting dari backend API:
+
+- **Tidak ada batas 25 MB.** `transcriptionMaxBytes()` mengembalikan `null` untuk backend lokal, jadi justru hanya jalur ini yang bisa mentranskripsi rekaman panjang.
+- **Lebih lambat dari real time terbalik.** whisper-1 API memproses jauh lebih cepat dari durasi audio; model lokal di CPU tidak. Perkirakan beberapa menit untuk rekaman satu jam pada model `small`.
+- **`maxDuration = 300` menjadi relevan** bila kelak di-deploy. Untuk pemakaian lokal `next dev` batas itu tidak berlaku.
 
 ## 5. Ringkasan & Action Items (AI)
 
 Dipicu manual oleh pengguna dari tab Ringkasan lewat `POST /api/meetings/[id]/summarize`, memakai `generateObject` dengan model Claude Sonnet 5.
 
-Provider dipilih seperti pada transkripsi: `ANTHROPIC_API_KEY` dipakai langsung bila ada (`@ai-sdk/anthropic`, model `"claude-sonnet-5"`); tanpa itu string model `"anthropic/claude-sonnet-5"` dirutekan lewat Vercel AI Gateway (`AI_GATEWAY_API_KEY`). Bila keduanya kosong, panggilan gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi — bukan error mentah dari SDK.
+Backend dipilih `summaryBackend()` menurut urutan: `SUMMARY_BACKEND` bila diisi eksplisit → `ANTHROPIC_API_KEY` (`@ai-sdk/anthropic`, model `claude-sonnet-5`) → `AI_GATEWAY_API_KEY` (string model `anthropic/claude-sonnet-5`) → **Claude Code CLI**.
+
+### 5b. Backend `claude-cli` — memakai langganan Claude Code
+
+Memakai langganan Claude Code yang sudah dibayar, bukan API Anthropic yang ditagih terpisah. `lib/summarize-claude-cli.ts` menjalankan CLI dalam mode headless:
+
+```bash
+claude -p --output-format json --allowed-tools '' --strict-mcp-config --max-turns 1 --model claude-sonnet-5
+```
+
+Prompt dikirim lewat stdin, bukan argumen, karena transkrip panjang bisa melewati batas panjang argv. CLI dijalankan dengan cwd direktori sementara agar `CLAUDE.md` proyek tidak ikut termuat ke konteksnya, dan tanpa tool maupun MCP karena ini murni panggilan teks.
+
+Keluarannya adalah amplop JSON milik CLI; isi jawabannya ada di field `result`. Karena teks bebas tidak dijamin berbentuk JSON murni, `extractJson()` mengambil objek JSON terluar (termasuk bila dibungkus pagar markdown), lalu divalidasi dengan `meetingSummaryAiSchema`. Bila validasi gagal, dilakukan **satu** percobaan ulang yang menyebutkan kesalahan validasinya — lebih murah daripada menggagalkan seluruh ringkasan karena satu field meleset.
+
+Batasan yang harus disadari:
+
+- Hanya jalan di mesin yang punya Claude Code terpasang **dan sudah login**. Tidak akan bekerja di deployment.
+- Pemakaiannya terhitung ke kuota langganan Claude Code, bukan ke tagihan API.
+- Keluarannya bukan structured output bertipe seperti `generateObject`, jadi validasi + retry di atas adalah bagian wajib dari jalur ini, bukan hiasan.
+
+Bila salah satu backend dipilih eksplisit tetapi kuncinya kosong, panggilan gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi — bukan error mentah dari SDK.
 
 ```ts
 import { generateObject } from "ai";
