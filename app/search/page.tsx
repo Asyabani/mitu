@@ -88,7 +88,13 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </p>
       </div>
 
-      <form action="/search" method="get" className="flex flex-col gap-3">
+      {/* Alasan key: lihat catatan yang sama di app/meetings/page.tsx. */}
+      <form
+        key={`${raw.q ?? ""}|${raw.tag ?? ""}|${raw.from ?? ""}|${raw.to ?? ""}`}
+        action="/search"
+        method="get"
+        className="flex flex-col gap-3"
+      >
         <div className="flex items-center gap-2">
           <Input
             type="search"

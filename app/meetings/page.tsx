@@ -121,7 +121,15 @@ export default async function MeetingsPage({
         </Link>
       </div>
 
+      {/*
+        Input filter bersifat uncontrolled dengan defaultValue dari query string.
+        Saat navigasi mengubah nilai itu — misalnya menekan "Hapus Filter" —
+        React memakai ulang elemen yang sama dan Base UI memperingatkan
+        defaultValue berubah setelah inisialisasi. key ini memaksa form
+        di-mount ulang sehingga tiap set filter mendapat input yang segar.
+      */}
       <form
+        key={`${q}|${tagId}|${from}|${to}`}
         method="get"
         action="/meetings"
         className="flex flex-wrap items-center gap-2"
