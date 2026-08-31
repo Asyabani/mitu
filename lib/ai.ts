@@ -1,63 +1,92 @@
 import { generateObject, transcribe } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
+
+import { RECORDING_TRANSCRIBE_MAX_BYTES } from "@/lib/blob";
+import { summarizeWithClaudeCli } from "@/lib/summarize-claude-cli";
+import { transcribeLocally } from "@/lib/transcribe-local";
 import {
   meetingSummaryAiSchema,
   type MeetingSummaryAi,
 } from "@/lib/validators";
 
 export const SUMMARY_MODEL = "anthropic/claude-sonnet-5";
-// ID model yang sama, tetapi tanpa prefix provider — dipakai saat memanggil
-// Anthropic langsung, di mana provider sudah ditentukan oleh kliennya.
+// ID model yang sama tanpa prefix provider — dipakai saat memanggil Anthropic
+// langsung, di mana provider sudah ditentukan oleh kliennya.
 export const SUMMARY_MODEL_DIRECT = "claude-sonnet-5";
 export const DEFAULT_TRANSCRIPTION_LANGUAGE = "id";
 
-// Tanpa kredensial apa pun, AI SDK melempar pesan Gateway berbahasa Inggris yang
-// tidak menyebut variabel mana yang harus diisi. Guard ini menggantinya dengan
-// instruksi yang bisa langsung dikerjakan, sejalan dengan guard penyimpanan.
+// --- Pemilihan backend ------------------------------------------------------
+//
+// Urutannya: pilihan eksplisit lewat env, lalu kunci provider langsung, lalu
+// AI Gateway, dan terakhir jalur tanpa biaya tambahan (whisper lokal / Claude
+// Code CLI). Jadi tanpa konfigurasi apa pun, aplikasi tetap bisa bekerja.
+
+export type TranscriptionBackend = "openai" | "gateway" | "local";
+export type SummaryBackend = "anthropic" | "gateway" | "claude-cli";
+
+export function transcriptionBackend(): TranscriptionBackend {
+  const forced = process.env.TRANSCRIPTION_BACKEND;
+  if (forced === "openai" || forced === "gateway" || forced === "local") {
+    return forced;
+  }
+  if (process.env.OPENAI_API_KEY) return "openai";
+  if (process.env.AI_GATEWAY_API_KEY) return "gateway";
+  return "local";
+}
+
+export function summaryBackend(): SummaryBackend {
+  const forced = process.env.SUMMARY_BACKEND;
+  if (
+    forced === "anthropic" ||
+    forced === "gateway" ||
+    forced === "claude-cli"
+  ) {
+    return forced;
+  }
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
+  if (process.env.AI_GATEWAY_API_KEY) return "gateway";
+  return "claude-cli";
+}
+
 export class MissingAiCredentialsError extends Error {
-  constructor(task: string, keys: string[]) {
+  constructor(task: string, key: string) {
     super(
-      `${task} belum dikonfigurasi: isi salah satu dari ${keys.join(" atau ")} ` +
-        `di .env.development.local, lalu jalankan ulang. Mengulang sekarang akan gagal lagi.`,
+      `${task} diset ke backend yang butuh ${key}, tetapi variabel itu kosong. ` +
+        `Isi di .env.development.local, atau kosongkan pilihan backend agar jatuh ke jalur lokal.`,
     );
     this.name = "MissingAiCredentialsError";
   }
 }
 
-// OPENAI_API_KEY dipakai langsung bila tersedia; tanpa itu, string model ID
-// dirutekan lewat Vercel AI Gateway (AI_GATEWAY_API_KEY) — provider default AI SDK.
-function transcriptionModel() {
-  if (process.env.OPENAI_API_KEY) {
-    return createOpenAI({ apiKey: process.env.OPENAI_API_KEY }).transcription(
-      "whisper-1",
-    );
+/**
+ * Label model yang dicatat di kolom `summaries.model`. Harus mencerminkan
+ * backend yang benar-benar dipakai, bukan konstanta tetap — kalau tidak, baris
+ * hasil Claude Code CLI akan tercatat seolah datang dari API Anthropic.
+ */
+export function summaryModelLabel(): string {
+  switch (summaryBackend()) {
+    case "anthropic":
+      return SUMMARY_MODEL_DIRECT;
+    case "gateway":
+      return SUMMARY_MODEL;
+    case "claude-cli":
+      return `claude-cli/${process.env.CLAUDE_CLI_MODEL ?? SUMMARY_MODEL_DIRECT}`;
   }
-  if (!process.env.AI_GATEWAY_API_KEY) {
-    throw new MissingAiCredentialsError("Transkripsi", [
-      "OPENAI_API_KEY",
-      "AI_GATEWAY_API_KEY",
-    ]);
-  }
-  return "openai/whisper-1";
 }
 
-// ANTHROPIC_API_KEY dipakai langsung bila tersedia; tanpa itu, string model ID
-// dirutekan lewat Vercel AI Gateway (AI_GATEWAY_API_KEY) — provider default AI SDK.
-function summaryModel() {
-  if (process.env.ANTHROPIC_API_KEY) {
-    return createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY })(
-      SUMMARY_MODEL_DIRECT,
-    );
-  }
-  if (!process.env.AI_GATEWAY_API_KEY) {
-    throw new MissingAiCredentialsError("Ringkasan AI", [
-      "ANTHROPIC_API_KEY",
-      "AI_GATEWAY_API_KEY",
-    ]);
-  }
-  return SUMMARY_MODEL;
+/**
+ * Batas ukuran berkas yang boleh ditranskripsi, atau null bila tak terbatas.
+ * whisper-1 lewat API menolak di atas 25 MB; whisper lokal tidak punya batas
+ * itu, jadi rekaman panjang justru hanya bisa ditranskripsi di jalur lokal.
+ */
+export function transcriptionMaxBytes(): number | null {
+  return transcriptionBackend() === "local"
+    ? null
+    : RECORDING_TRANSCRIBE_MAX_BYTES;
 }
+
+// --- Transkripsi ------------------------------------------------------------
 
 export type TranscriptionOutput = {
   text: string;
@@ -70,8 +99,37 @@ export type TranscriptionOutput = {
 export async function transcribeAudio(
   audio: ArrayBuffer,
   language: string = DEFAULT_TRANSCRIPTION_LANGUAGE,
+  extension = "webm",
 ): Promise<TranscriptionOutput> {
-  const model = transcriptionModel();
+  const backend = transcriptionBackend();
+
+  if (backend === "local") {
+    const local = await transcribeLocally(audio, language, extension);
+    return {
+      text: local.text,
+      language: local.language,
+      durationSeconds:
+        local.duration != null ? Math.round(local.duration) : null,
+      model: local.model,
+      segments: local.segments,
+    };
+  }
+
+  let model;
+  if (backend === "openai") {
+    if (!process.env.OPENAI_API_KEY) {
+      throw new MissingAiCredentialsError("Transkripsi", "OPENAI_API_KEY");
+    }
+    model = createOpenAI({ apiKey: process.env.OPENAI_API_KEY }).transcription(
+      "whisper-1",
+    );
+  } else {
+    if (!process.env.AI_GATEWAY_API_KEY) {
+      throw new MissingAiCredentialsError("Transkripsi", "AI_GATEWAY_API_KEY");
+    }
+    model = "openai/whisper-1";
+  }
+
   const result = await transcribe({
     model,
     audio: new Uint8Array(audio),
@@ -93,6 +151,8 @@ export async function transcribeAudio(
   };
 }
 
+// --- Ringkasan --------------------------------------------------------------
+
 export type MeetingSummaryInput = {
   title: string;
   meetingDate: string;
@@ -102,10 +162,8 @@ export type MeetingSummaryInput = {
   transcriptText: string | null;
 };
 
-export async function summarizeMeeting(
-  input: MeetingSummaryInput,
-): Promise<MeetingSummaryAi> {
-  const parts = [
+function summaryBody(input: MeetingSummaryInput): string {
+  return [
     `Judul meeting: ${input.title}`,
     `Tanggal: ${input.meetingDate}`,
     input.participants.length > 0
@@ -114,10 +172,38 @@ export async function summarizeMeeting(
     input.agenda ? `Agenda:\n${input.agenda}` : null,
     input.notesMd ? `Catatan tertulis:\n${input.notesMd}` : null,
     input.transcriptText ? `Transkrip rekaman:\n${input.transcriptText}` : null,
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export async function summarizeMeeting(
+  input: MeetingSummaryInput,
+): Promise<MeetingSummaryAi> {
+  const backend = summaryBackend();
+  const body = summaryBody(input);
+
+  if (backend === "claude-cli") {
+    return summarizeWithClaudeCli(body);
+  }
+
+  let model;
+  if (backend === "anthropic") {
+    if (!process.env.ANTHROPIC_API_KEY) {
+      throw new MissingAiCredentialsError("Ringkasan AI", "ANTHROPIC_API_KEY");
+    }
+    model = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY })(
+      SUMMARY_MODEL_DIRECT,
+    );
+  } else {
+    if (!process.env.AI_GATEWAY_API_KEY) {
+      throw new MissingAiCredentialsError("Ringkasan AI", "AI_GATEWAY_API_KEY");
+    }
+    model = SUMMARY_MODEL;
+  }
 
   const { object } = await generateObject({
-    model: summaryModel(),
+    model,
     schema: meetingSummaryAiSchema,
     prompt: [
       "Kamu adalah notulis profesional berbahasa Indonesia.",
@@ -127,7 +213,7 @@ export async function summarizeMeeting(
       "3. actionItems — daftar tindak lanjut konkret; sertakan assignee dan dueDate (YYYY-MM-DD) hanya bila disebut eksplisit.",
       "Jangan mengarang informasi yang tidak ada di bahan.",
       "",
-      ...parts,
+      body,
     ].join("\n"),
   });
   return object;

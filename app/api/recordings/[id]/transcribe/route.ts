@@ -3,8 +3,8 @@ import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { recordings, transcripts } from "@/db/schema";
-import { transcribeAudio } from "@/lib/ai";
-import { RECORDING_TRANSCRIBE_MAX_BYTES } from "@/lib/blob";
+import { transcribeAudio, transcriptionMaxBytes } from "@/lib/ai";
+import { recordingExtensionForMime } from "@/lib/blob";
 import { getRecording } from "@/lib/storage";
 
 // Menjalankan transkripsi rekaman (docs/04 bagian 3.2, docs/05 bagian 4).
@@ -98,20 +98,26 @@ export async function POST(
       throw new Error("File audio tidak ditemukan di penyimpanan");
     }
 
-    // whisper-1 menolak berkas di atas 25 MB. Dicegat di sini supaya pesannya
-    // menjelaskan sebab dan jalan keluarnya, bukan error mentah dari provider —
-    // rekamannya sendiri tetap tersimpan dan bisa diputar.
-    if (stored.totalSize > RECORDING_TRANSCRIBE_MAX_BYTES) {
+    // whisper-1 lewat API menolak berkas di atas 25 MB. Dicegat di sini supaya
+    // pesannya menjelaskan sebab dan jalan keluarnya, bukan error mentah dari
+    // provider — rekamannya sendiri tetap tersimpan dan bisa diputar. Backend
+    // lokal tidak punya batas ini, jadi limitnya null di sana.
+    const maxBytes = transcriptionMaxBytes();
+    if (maxBytes != null && stored.totalSize > maxBytes) {
       const mb = (stored.totalSize / 1024 / 1024).toFixed(1);
-      const maxMb = Math.round(RECORDING_TRANSCRIBE_MAX_BYTES / 1024 / 1024);
+      const maxMb = Math.round(maxBytes / 1024 / 1024);
       throw new Error(
-        `Rekaman ${mb} MB melebihi batas ${maxMb} MB milik whisper-1, jadi tidak bisa ditranskripsi. ` +
-          "Rekam dalam potongan yang lebih pendek (sekitar 25 menit per rekaman).",
+        `Rekaman ${mb} MB melebihi batas ${maxMb} MB milik whisper-1 versi API, jadi tidak bisa ditranskripsi. ` +
+          "Rekam dalam potongan lebih pendek (sekitar 25 menit), atau pakai transkripsi lokal yang tanpa batas ukuran.",
       );
     }
 
     const audio = await new Response(stored.stream).arrayBuffer();
-    const result = await transcribeAudio(audio, language);
+    const result = await transcribeAudio(
+      audio,
+      language,
+      recordingExtensionForMime(recording.mimeType ?? "audio/webm"),
+    );
 
     // Upsert: bila race pernah menyisakan transkrip lama, timpa — jangan
     // gagal di unique violation (yang membuat status 'failed' permanen).

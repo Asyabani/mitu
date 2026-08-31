@@ -3,7 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { actionItems, meetings, recordings, summaries, transcripts } from "@/db/schema";
-import { summarizeMeeting, SUMMARY_MODEL } from "@/lib/ai";
+import { summarizeMeeting, summaryModelLabel } from "@/lib/ai";
 
 export const maxDuration = 120;
 
@@ -83,14 +83,14 @@ export async function POST(
         meetingId: id,
         summaryMd: summary.summaryMd,
         decisions: summary.decisions,
-        model: SUMMARY_MODEL,
+        model: summaryModelLabel(),
       })
       .onConflictDoUpdate({
         target: summaries.meetingId,
         set: {
           summaryMd: summary.summaryMd,
           decisions: summary.decisions,
-          model: SUMMARY_MODEL,
+          model: summaryModelLabel(),
           updatedAt: new Date(),
         },
       });
@@ -123,7 +123,7 @@ export async function POST(
         summaryMd: summary.summaryMd,
         decisions: summary.decisions,
         actionItems: summary.actionItems,
-        model: SUMMARY_MODEL,
+        model: summaryModelLabel(),
       },
       actionItems: insertedActionItems.map((row) => ({
         id: row.id,
