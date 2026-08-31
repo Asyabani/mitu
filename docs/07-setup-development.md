@@ -109,6 +109,28 @@ Ikuti prompt untuk membuat database baru dan menghubungkannya ke project `mitu`.
 
 Hasil: env var `DATABASE_URL` otomatis ter-set di project Vercel untuk semua environment. Tidak perlu menyalin connection string manual.
 
+### Alternatif: Postgres lokal via Docker
+
+Kalau Langkah 4 belum bisa dijalankan (mis. pembuatan project Vercel masih terblokir), development tetap bisa berjalan penuh dengan Postgres lokal:
+
+```bash
+pnpm db:up        # menjalankan container postgres:17-alpine di port 55432
+pnpm db:migrate   # menerapkan drizzle/0000–0002
+pnpm dev
+```
+
+Isi `.env.development.local` cukup satu baris:
+
+```
+DATABASE_URL=postgres://mitu:mitu@127.0.0.1:55432/mitu
+```
+
+`db/index.ts` memilih driver berdasarkan host `DATABASE_URL`: host `*.neon.tech` memakai `drizzle-orm/neon-http` (produksi), host lain memakai `drizzle-orm/node-postgres` (dev lokal). Driver neon-http hanya bisa bicara ke endpoint HTTP Neon, jadi ia tidak bisa dipakai untuk Postgres biasa. Tipe `Db` sengaja tetap `NeonHttpDatabase` supaya kode aplikasi hanya memakai API yang juga didukung produksi — mis. transaksi interaktif tetap terlarang.
+
+Yang tetap butuh kredensial Vercel: upload rekaman (Blob), transkripsi, dan ringkasan AI. Halaman dan CRUD catatan tulisan berjalan normal tanpa itu.
+
+Hentikan dan hapus datanya dengan `pnpm db:down`.
+
 ## Langkah 6 — Vercel Blob
 
 Blob store dibuat dari dashboard: buka project `mitu` di vercel.com → tab **Storage** → **Create** → **Blob** → beri nama store (mis. `mitu-recordings`) → **Connect** ke project.
@@ -221,6 +243,12 @@ export function getDb() {
 ```
 
 Panggil `getDb()` di dalam Server Action / Route Handler, jangan simpan hasilnya di module scope pemakai.
+
+### Semua halaman error: "No database connection string was provided to `neon()`"
+
+Gejala: setiap halaman yang membaca database gagal — `/record` dan `/settings` membalas HTTP 500, `/` dan `/search` menampilkan pesan gagal. Penyebab: `.env.development.local` belum ada sehingga `DATABASE_URL` kosong; `getDb()` melempar pada panggilan pertama di setiap request.
+
+Solusi: sediakan database lebih dulu — `vercel env pull .env.development.local` bila project Vercel sudah tertaut, atau `pnpm db:up` untuk Postgres lokal (lihat Langkah 5). Lalu `pnpm db:migrate` dan restart `pnpm dev`; Next.js hanya membaca file env saat start.
 
 ### drizzle-kit tidak membaca env
 

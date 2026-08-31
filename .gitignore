@@ -32,6 +32,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# template tanpa rahasia — harus ikut ke repo
+!.env.example
 
 # vercel
 .vercel
@@ -43,8 +45,7 @@ next-env.d.ts
 # claude scratch
 .claude/settings.local.json
 
-# claude-mem auto-generated index files (subdirektori)
-app/CLAUDE.md
-components/CLAUDE.md
-hooks/CLAUDE.md
-docs/CLAUDE.md
+# claude-mem auto-generated index files: semua CLAUDE.md di subdirektori,
+# kecuali CLAUDE.md di root yang memang ditulis manual dan ikut ke repo.
+**/CLAUDE.md
+!/CLAUDE.md

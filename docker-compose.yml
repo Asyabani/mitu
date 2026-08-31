@@ -1,0 +1,22 @@
+# Postgres untuk development lokal (`pnpm db:up`).
+# Produksi tetap memakai Neon Postgres lewat Vercel Marketplace — lihat docs/07.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: mitu-postgres
+    environment:
+      POSTGRES_USER: mitu
+      POSTGRES_PASSWORD: mitu
+      POSTGRES_DB: mitu
+    ports:
+      - "55432:5432"
+    volumes:
+      - mitu-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mitu -d mitu"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mitu-pgdata:
