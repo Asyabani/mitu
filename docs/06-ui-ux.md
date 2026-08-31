@@ -86,7 +86,8 @@ Aturan: tombol `Meeting Baru` dan `Rekam` selalu terlihat tanpa scroll di semua 
 
 - **Tujuan:** menelusuri semua meeting, dengan filter cepat.
 - **Konten utama:** tabel/daftar meeting (judul, `meeting_date`, jumlah peserta, tag, indikator ada-rekaman); filter tag (`select` multi) dan rentang tanggal (`popover` + `calendar` mode range); urut default `meeting_date` terbaru.
-- **Komponen shadcn/ui:** `table` (desktop) / `card` list (mobile), `badge`, `select`, `popover`, `calendar`, `button`, `input` (filter judul cepat), `skeleton`.
+- **Aksi per baris:** tombol `⋮` di ujung kanan tiap baris membuka menu berisi `Buka`, `Edit`, dan `Hapus`. `Hapus` memunculkan `alert-dialog` konfirmasi yang menyebut judul meeting, lalu memanggil `deleteMeeting` dan memuat ulang daftar **tanpa pindah halaman**. Pada kartu mobile, tombol `⋮` dirender di luar `Link` pembungkus kartu agar mengkliknya tidak ikut membuka meeting.
+- **Komponen shadcn/ui:** `table` (desktop) / `card` list (mobile), `badge`, `select`, `popover`, `calendar`, `button`, `input` (filter judul cepat), `skeleton`, `dropdown-menu` + `alert-dialog` (aksi per baris).
 - **Empty state:** tanpa filter → "Belum ada meeting." + tombol `Meeting Baru`; dengan filter aktif → "Tidak ada meeting yang cocok dengan filter." + tombol `Hapus Filter`.
 - **Loading state:** `skeleton` 8 baris tabel.
 - **Error state:** `alert` "Gagal memuat daftar meeting." + `Coba Lagi`.
@@ -115,11 +116,13 @@ Aturan: tombol `Meeting Baru` dan `Rekam` selalu terlihat tanpa scroll di semua 
 ### 4.4 `/meetings/[id]` — Detail Meeting
 
 - **Tujuan:** pusat kerja satu meeting: baca/lengkapi catatan, kelola rekaman, ringkasan, action items.
-- **Konten utama:** header (judul, `meeting_date`, lokasi, peserta sebagai `badge`, tag, tombol `Edit` dan menu `⋮` berisi `Hapus`), lalu `tabs` dengan 4 tab: **Catatan | Rekaman & Transkrip | Ringkasan | Action Items** (detail interaksi di bagian 5c–5e).
-- **Komponen shadcn/ui:** `tabs`, `card`, `badge`, `button`, `dropdown-menu`, `alert-dialog` (konfirmasi hapus → `deleteMeeting`), `checkbox`, `table` (action items), `dialog` (tambah/edit action item), `progress`, `skeleton`, `sonner`.
+- **Konten utama:** header (judul, `meeting_date`, lokasi, peserta sebagai `badge`, tag, tombol `Edit` dan tombol `Hapus Meeting`), lalu `tabs` dengan 4 tab: **Catatan | Rekaman & Transkrip | Ringkasan | Action Items** (detail interaksi di bagian 5c–5e).
+- **Komponen shadcn/ui:** `tabs`, `card`, `badge`, `button`, `alert-dialog` (konfirmasi hapus → `deleteMeeting`), `checkbox`, `table` (action items), `dialog` (tambah/edit action item), `progress`, `skeleton`, `sonner`.
 - **Empty state per tab:** Catatan → "Belum ada catatan." + tombol `Tulis Catatan`; Rekaman → "Belum ada rekaman." + tombol `Rekam untuk Meeting Ini` (ke `/record` dengan konteks meeting); Ringkasan → "Belum ada ringkasan." + tombol `Buat Ringkasan AI` (disabled + keterangan bila belum ada catatan maupun transkrip); Action Items → "Belum ada action item." + tombol `Tambah Action Item`.
 - **Loading state:** `skeleton` header + isi tab; saat transkripsi berjalan, badge `Ditranskripsi…` + `progress` indeterminate.
 - **Error state:** meeting tidak ditemukan → halaman 404 "Meeting tidak ditemukan." + tautan kembali ke `/meetings`; kegagalan aksi → toast; `status = 'failed'` pada recording → `alert` destructive berisi `error_message` + tombol `Coba Transkripsi Ulang` (POST `/api/recordings/[id]/transcribe`).
+
+> Spesifikasi ini semula menaruh `Hapus` di dalam menu `⋮`, dan implementasinya bahkan menaruhnya hanya di halaman edit — sehingga menghapus meeting butuh tiga langkah dan terbaca seolah fiturnya belum ada. Sekarang `Hapus Meeting` menjadi tombol yang terlihat langsung di header, memakai varian `outline` dengan teks `destructive` agar tegas tanpa mendominasi halaman yang paling sering dibuka.
 
 ```text
 +------------------------------------------------------------+

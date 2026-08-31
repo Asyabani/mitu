@@ -19,7 +19,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-export function MeetingDeleteButton({ meetingId }: { meetingId: string }) {
+export function MeetingDeleteButton({
+  meetingId,
+  // Halaman detail memakai "outline" agar tidak berteriak merah tiap kali
+  // meeting dibuka; halaman edit tetap "destructive".
+  variant = "destructive",
+}: {
+  meetingId: string;
+  variant?: "destructive" | "outline";
+}) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [pending, setPending] = React.useState(false);
@@ -45,7 +53,14 @@ export function MeetingDeleteButton({ meetingId }: { meetingId: string }) {
 
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger render={<Button variant="destructive" />}>
+      <AlertDialogTrigger
+        render={
+          <Button
+            variant={variant}
+            className={variant === "outline" ? "text-destructive" : undefined}
+          />
+        }
+      >
         <Trash2 />
         Hapus Meeting
       </AlertDialogTrigger>

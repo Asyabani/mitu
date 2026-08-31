@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { getDb } from "@/db";
 import { meetings } from "@/db/schema";
+import { MeetingRowActions } from "@/components/meeting-row-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -206,6 +207,9 @@ export default async function MeetingsPage({
                   <TableHead>Peserta</TableHead>
                   <TableHead>Tag</TableHead>
                   <TableHead>Lampiran</TableHead>
+                  <TableHead className="w-10">
+                    <span className="sr-only">Aksi</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -258,6 +262,12 @@ export default async function MeetingsPage({
                         )}
                       </div>
                     </TableCell>
+                    <TableCell className="text-right">
+                      <MeetingRowActions
+                        meetingId={meeting.id}
+                        meetingTitle={meeting.title}
+                      />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -267,10 +277,11 @@ export default async function MeetingsPage({
           {/* Kartu untuk layar kecil */}
           <div className="flex flex-col gap-3 md:hidden">
             {list.map((meeting) => (
-              <Link key={meeting.id} href={`/meetings/${meeting.id}`}>
-                <Card className="transition-colors hover:bg-muted/50">
+              <div key={meeting.id} className="relative">
+                <Link href={`/meetings/${meeting.id}`}>
+                  <Card className="transition-colors hover:bg-muted/50">
                   <CardContent className="flex flex-col gap-2 p-4">
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2 pr-9">
                       <span className="font-medium">{meeting.title}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">
                         {formatDate(meeting.meetingDate)}
@@ -305,9 +316,17 @@ export default async function MeetingsPage({
                         ))}
                       </div>
                     )}
-                  </CardContent>
-                </Card>
-              </Link>
+                    </CardContent>
+                  </Card>
+                </Link>
+                {/* Di luar Link: klik menu tidak boleh ikut membuka meeting. */}
+                <div className="absolute right-2 top-2">
+                  <MeetingRowActions
+                    meetingId={meeting.id}
+                    meetingTitle={meeting.title}
+                  />
+                </div>
+              </div>
             ))}
           </div>
         </>

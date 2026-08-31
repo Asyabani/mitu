@@ -11,6 +11,7 @@ import {
   type MeetingDetailData,
 } from "@/components/meeting-detail-tabs";
 import { Badge } from "@/components/ui/badge";
+import { MeetingDeleteButton } from "@/components/meeting-delete-button";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -97,13 +98,16 @@ export default async function MeetingDetailPage({
           <h1 className="text-2xl font-semibold tracking-tight">
             {meeting.title}
           </h1>
-          <Link
-            href={`/meetings/${meeting.id}/edit`}
-            className={cn(buttonVariants({ variant: "outline" }))}
-          >
-            <Pencil />
-            Edit
-          </Link>
+          <div className="flex shrink-0 items-center gap-2">
+            <Link
+              href={`/meetings/${meeting.id}/edit`}
+              className={cn(buttonVariants({ variant: "outline" }))}
+            >
+              <Pencil />
+              Edit
+            </Link>
+            <MeetingDeleteButton meetingId={meeting.id} variant="outline" />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
