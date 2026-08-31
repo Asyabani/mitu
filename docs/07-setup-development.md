@@ -137,12 +137,21 @@ Blob store dibuat dari dashboard: buka project `mitu` di vercel.com → tab **St
 
 Hasil: env var `BLOB_READ_WRITE_TOKEN` otomatis ter-set di project. Store ini menyimpan file rekaman audio dengan `access: 'private'` pada pathname `recordings/{meetingId}/{timestamp}.webm` (detail di 04-api-spec.md).
 
+### Alternatif: penyimpanan lokal di disk
+
+Langkah ini boleh dilewati sepenuhnya. Tanpa `BLOB_READ_WRITE_TOKEN`, aplikasi otomatis memakai driver `local` dan menulis rekaman ke `.data/` di root proyek (di-gitignore). Rekam, putar ulang, dan hapus berjalan penuh tanpa akun Vercel; yang berbeda hanya lokasi berkasnya. Set `RECORDING_STORAGE=local` bila ingin memaksanya walau token ada, atau `RECORDING_STORAGE_DIR` untuk memindahkan direktorinya.
+
+Karena driver lokal tidak memakai webhook, `onUploadCompleted` tidak relevan — jadi tidak perlu tunnel untuk menguji alur unggah di `localhost`.
+
 ## Langkah 7 — Kunci AI
 
-Dua kredensial AI diperlukan:
+Transkripsi dan ringkasan memilih provider berdasarkan kunci yang tersedia. **Kunci provider langsung tidak butuh akun Vercel** — ini jalur yang dipakai bila Mitu dijalankan tanpa Vercel sama sekali:
 
-1. **AI_GATEWAY_API_KEY** — untuk ringkasan via Vercel AI Gateway (`generateObject`, model `anthropic/claude-sonnet-5`). Buat di dashboard Vercel → **AI Gateway** → **API Keys** → create key.
-2. **OPENAI_API_KEY** — untuk transkripsi `whisper-1` (`experimental_transcribe` via `@ai-sdk/openai`). Buat di platform.openai.com → **API keys**. Catatan: jika saat implementasi Vercel AI Gateway sudah mendukung transkripsi audio, transkripsi dipindah ke Gateway agar cukup satu kredensial.
+1. **OPENAI_API_KEY** — transkripsi `whisper-1`. Buat di platform.openai.com → **API keys**. Bila terisi, `@ai-sdk/openai` dipanggil langsung tanpa melewati Gateway.
+2. **ANTHROPIC_API_KEY** — ringkasan meeting. Buat di console.anthropic.com. Bila terisi, `@ai-sdk/anthropic` dipanggil langsung dengan model `claude-sonnet-5`.
+3. **AI_GATEWAY_API_KEY** — alternatif untuk keduanya lewat Vercel AI Gateway (string model `anthropic/claude-sonnet-5` dan `openai/whisper-1`). Buat di dashboard Vercel → **AI Gateway** → **API Keys**. Hanya dipakai bila kunci provider langsung di atas kosong.
+
+Bila tidak ada satu pun kunci yang cocok untuk sebuah tugas, permintaan gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi — bukan error mentah dari SDK.
 
 Tambahkan keduanya ke project (ulangi per environment saat diminta prompt — minimal development dan production):
 
@@ -214,11 +223,16 @@ Dua item terakhir baru bisa dites setelah Fase 2 terimplementasi; saat setup awa
 | Nama | Sumber | Dipakai untuk | Environment |
 |---|---|---|---|
 | `DATABASE_URL` | Integrasi Neon (Vercel Marketplace) — otomatis | Koneksi Postgres (drizzle-orm/neon-http, drizzle-kit) | dev, preview, prod |
-| `BLOB_READ_WRITE_TOKEN` | Vercel Blob store — otomatis saat store di-connect | Upload & baca file audio rekaman (private) | dev, preview, prod |
-| `AI_GATEWAY_API_KEY` | Dashboard Vercel → AI Gateway | Ringkasan & ekstraksi action items (`generateObject`, `anthropic/claude-sonnet-5`) | dev, preview, prod |
-| `OPENAI_API_KEY` | platform.openai.com | Transkripsi `whisper-1` (`experimental_transcribe`) | dev, preview, prod |
+| `BLOB_READ_WRITE_TOKEN` | Vercel Blob store — otomatis saat store di-connect | Upload & baca file audio rekaman (private). Kosong → driver penyimpanan `local` | dev, preview, prod |
+| `RECORDING_STORAGE` | Diisi manual; opsional | Memaksa driver penyimpanan: `local` atau `vercel-blob`. Kosong → dipilih dari ada/tidaknya `BLOB_READ_WRITE_TOKEN` | dev |
+| `RECORDING_STORAGE_DIR` | Diisi manual; opsional | Direktori driver `local`; default `.data` di root proyek | dev |
+| `OPENAI_API_KEY` | platform.openai.com | Transkripsi `whisper-1`, dipanggil langsung tanpa Gateway | dev, preview, prod |
+| `ANTHROPIC_API_KEY` | console.anthropic.com | Ringkasan & action items (`claude-sonnet-5`), dipanggil langsung tanpa Gateway | dev, preview, prod |
+| `AI_GATEWAY_API_KEY` | Dashboard Vercel → AI Gateway | Alternatif kedua kunci di atas lewat Vercel AI Gateway | dev, preview, prod |
 
-Semua ditarik ke lokal dengan `vercel env pull .env.development.local`. Jangan menambah env var lain tanpa memperbarui dokumen ini dan 02-arsitektur.md.
+Di setup Vercel, semua ditarik ke lokal dengan `vercel env pull .env.development.local`. Tanpa Vercel, tulis sendiri di `.env.development.local` — `.env.example` memuat daftar lengkapnya. Jangan menambah env var lain tanpa memperbarui dokumen ini dan 02-arsitektur.md.
+
+**Menjalankan Mitu tanpa Vercel sama sekali** cukup dengan: `DATABASE_URL` (Postgres Docker), `OPENAI_API_KEY`, dan `ANTHROPIC_API_KEY`. Penyimpanan rekaman jatuh ke driver `local` dengan sendirinya.
 
 ## Troubleshooting Umum
 
@@ -264,7 +278,9 @@ npx dotenv -e .env.development.local -- npx drizzle-kit migrate
 
 ### Upload rekaman besar gagal
 
-Rekaman panjang (puluhan MB) tidak boleh dilewatkan lewat function biasa (batas body request). Arsitektur Mitu memang memakai **client upload** (`upload` dari `@vercel/blob/client` dengan `handleUploadUrl` ke `POST /api/recordings/upload`) sehingga file mengalir dari browser langsung ke Blob. Jika upload gagal: pastikan alurnya lewat client upload (bukan mengirim file ke route sendiri), `BLOB_READ_WRITE_TOKEN` terisi, dan callback `onUploadCompleted` di route upload tidak melempar error. Catatan lokal: `onUploadCompleted` dipanggil Vercel via webhook sehingga tidak berjalan di `localhost` tanpa tunnel — untuk dev, verifikasi row `recordings` lewat preview deployment atau buat row secara manual saat menguji.
+Pada driver `local`, rekaman mengalir ke route unggah sebagai stream sehingga tidak ditahan di memori; yang perlu dicek adalah `RECORDING_MAX_SIZE_BYTES` dan ruang disk. Ingat juga bahwa **berhasil diunggah tidak berarti bisa ditranskripsi**: whisper-1 menolak berkas di atas 25 MB (≈ 25 menit), dan route transkripsi menolaknya lebih dulu dengan pesan yang menjelaskan itu.
+
+Pada driver `vercel-blob`, rekaman panjang (puluhan MB) tidak boleh dilewatkan lewat function biasa (batas body request). Arsitektur Mitu memang memakai **client upload** (`upload` dari `@vercel/blob/client` dengan `handleUploadUrl` ke `POST /api/recordings/upload`) sehingga file mengalir dari browser langsung ke Blob. Jika upload gagal: pastikan alurnya lewat client upload (bukan mengirim file ke route sendiri), `BLOB_READ_WRITE_TOKEN` terisi, dan callback `onUploadCompleted` di route upload tidak melempar error. Catatan lokal: `onUploadCompleted` dipanggil Vercel via webhook sehingga tidak berjalan di `localhost` tanpa tunnel — untuk dev, verifikasi row `recordings` lewat preview deployment atau buat row secara manual saat menguji.
 
 ### Transkripsi timeout
 

@@ -147,8 +147,32 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 
 ### 3.1 POST /api/recordings/upload
 
-- **Tujuan:** endpoint tunggal protokol client upload Vercel Blob — file audio pergi langsung dari browser ke Blob tanpa melewati function.
-- **Mekanisme:** handler memanggil `handleUpload` dari `@vercel/blob/client` dan melayani dua jenis panggilan pada path yang sama:
+- **Tujuan:** endpoint tunggal untuk menyimpan file audio rekaman.
+- **Driver penyimpanan:** dipilih otomatis oleh `storageDriver()` di `lib/storage.ts` — ada `BLOB_READ_WRITE_TOKEN` → `vercel-blob`, tanpa itu → `local`. `RECORDING_STORAGE` (`local` | `vercel-blob`) memaksa salah satunya. Kolom `blob_pathname` tetap menjadi kunci objek pada kedua driver, jadi tabel dan route tidak berubah; hanya isi endpoint ini, 3.2, dan 3.4 yang bercabang.
+
+#### Driver `local` (dev / pemakaian pribadi tanpa akun Vercel)
+
+- **Mekanisme:** audio dikirim langsung sebagai body request, di-stream ke disk di bawah `RECORDING_STORAGE_DIR` (default `.data/`). Tidak ada callback; client melanjutkan ke 3.1b seperti biasa.
+- **Request:** `POST /api/recordings/upload?meetingId={uuid}`, header `Content-Type` berisi mime rekaman, body berisi byte audio mentah. Server yang menentukan pathname `recordings/{meetingId}/{timestamp}.{ext}` — client tidak boleh mengusulkannya.
+- **Batas:** `Content-Length` dicek lebih dulu bila ada, tetapi batas sebenarnya ditegakkan saat streaming; berkas parsial dihapus bila batas terlampaui.
+- **Response sukses:**
+
+```json
+{
+  "url": "local:recordings/{meetingId}/{timestamp}.webm",
+  "pathname": "recordings/{meetingId}/{timestamp}.webm",
+  "size": 51205,
+  "contentType": "audio/webm;codecs=opus"
+}
+```
+
+`url` berprefix `local:` dan **bukan** URL yang bisa diambil browser — playback tetap lewat 3.4. Prefix itu hanya menandai driver asal baris.
+
+- **Error tambahan:** `413 VALIDATION_ERROR` bila ukuran melewati batas, `415 VALIDATION_ERROR` bila `Content-Type` di luar daftar yang diizinkan.
+
+#### Driver `vercel-blob` (produksi)
+
+- **Mekanisme:** protokol client upload Vercel Blob — file audio pergi langsung dari browser ke Blob tanpa melewati function. Handler memanggil `handleUpload` dari `@vercel/blob/client` dan melayani dua jenis panggilan pada path yang sama:
   1. **Token generation** — browser (fungsi `upload` dengan `handleUploadUrl: '/api/recordings/upload'`) meminta token; server memvalidasi `clientPayload` dengan Zod (`meetingId` + `durationSeconds`), memastikan `meetingId` ada di tabel `meetings`, melakukan cross-check bahwa pathname berprefix `recordings/{meetingId}/`, membatasi `allowedContentTypes: ['audio/webm', 'audio/webm;codecs=opus', 'audio/*']` (wildcard menutup Safari yang merekam `audio/mp4`), dan menetapkan `access: 'private'` serta pathname `recordings/{meetingId}/{timestamp}.{ext}` (ekstensi mengikuti mime: webm/m4a/ogg).
   2. **Callback `onUploadCompleted`** — dipanggil Vercel setelah file mendarat di Blob; server membuat row `recordings` dengan `blob_url`, `blob_pathname`, `mime_type`, `size_bytes`, `duration_seconds` (dari `clientPayload`), dan `status = 'uploaded'`.
 - **Request body:** dikelola protokol `@vercel/blob/client` (jangan dikonstruksi manual). `clientPayload` wajib lolos `z.object({ meetingId: z.string().uuid(), durationSeconds: z.number().int().positive().optional() })`.
@@ -168,8 +192,9 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 | 400 | `VALIDATION_ERROR` | `clientPayload` tanpa `meetingId` valid, pathname tidak berprefix `recordings/{meetingId}/`, atau content type di luar `allowedContentTypes` |
 | 404 | `NOT_FOUND` | `meetingId` tidak ada di tabel `meetings` |
 | 500 | `INTERNAL_ERROR` | Kegagalan `handleUpload` / insert `recordings` di `onUploadCompleted` |
+| 503 | `BLOB_NOT_CONFIGURED` | Driver dipaksa ke `vercel-blob` tetapi `BLOB_READ_WRITE_TOKEN` kosong |
 
-> Catatan: `onUploadCompleted` membutuhkan URL publik yang bisa dijangkau Vercel — saat `vercel dev` lokal, gunakan tunnel atau uji callback di deployment preview.
+> Catatan: `onUploadCompleted` membutuhkan URL publik yang bisa dijangkau Vercel — saat `vercel dev` lokal, gunakan tunnel atau uji callback di deployment preview. Driver `local` tidak punya masalah ini karena tidak memakai callback.
 
 ### 3.1b POST /api/recordings/confirm
 
@@ -188,15 +213,19 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 
 | HTTP | `code` | Kondisi |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | Body tidak lolos skema, atau pathname tidak berprefix `recordings/{meetingId}/` |
+| 400 | `VALIDATION_ERROR` | Body tidak lolos skema, pathname tidak berprefix `recordings/{meetingId}/`, atau pathname di luar bentuk `recordings/{uuid}/{timestamp}.{ext}` |
 | 404 | `NOT_FOUND` | `meetingId` tidak ada di tabel `meetings` |
+
+> Cek prefix saja tidak cukup: `recordings/{meetingId}/../../etc/passwd` lolos prefix. Karena itu bentuk pathname divalidasi penuh di sini agar baris cacat tidak pernah masuk database, dan driver lokal memvalidasinya sekali lagi sebelum menyentuh filesystem.
 
 ### 3.2 POST /api/recordings/[id]/transcribe
 
 - **Tujuan:** menjalankan transkripsi rekaman (F3) dengan `experimental_transcribe` (model `whisper-1` via `@ai-sdk/openai`, `language: 'id'`).
 - **Konfigurasi:** `export const maxDuration = 300;` di file route.
 - **Idempoten:** hanya boleh berjalan dari `status` `uploaded` atau `failed`. Bila `status` sudah `transcribing` atau `transcribed`, kembalikan **409** tanpa efek apa pun. Klaim status dilakukan **atomik** (satu `UPDATE ... WHERE status IN ('uploaded','failed') RETURNING`) sehingga dua request bersamaan tidak bisa sama-sama lolos; pengecualian: klaim `transcribing` yang **basi** (`transcribing_started_at` > 10 menit lalu — function mati tanpa sempat menulis status akhir) boleh direbut ulang.
-- **Alur:** set `status = 'transcribing'` → unduh audio dari Blob → transkripsi → insert row `transcripts` (`text`, `segments` `[{start, end, text}]` dalam detik, `language`, `model`) → set `status = 'transcribed'`. Bila gagal: `status = 'failed'` + isi `error_message`.
+- **Batas ukuran:** whisper-1 menolak berkas di atas **25 MB**. Dicek sebelum memanggil provider; bila terlampaui, `status = 'failed'` dengan pesan yang menyebut ukuran, batasnya, dan saran merekam dalam potongan lebih pendek. Rekamannya sendiri tetap tersimpan dan bisa diputar.
+- **Kredensial:** `OPENAI_API_KEY` dipakai langsung bila ada; tanpa itu model dirutekan lewat AI Gateway (`AI_GATEWAY_API_KEY`). Bila keduanya kosong, gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi.
+- **Alur:** set `status = 'transcribing'` → ambil audio lewat `getRecording()` (driver aktif) → transkripsi → insert row `transcripts` (`text`, `segments` `[{start, end, text}]` dalam detik, `language`, `model`) → set `status = 'transcribed'`. Bila gagal: `status = 'failed'` + isi `error_message`.
 - **Request:** tanpa body.
 - **Response sukses (200):**
 
@@ -251,8 +280,8 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 
 ### 3.4 GET /api/recordings/[id]/audio
 
-- **Tujuan:** playback audio dari Blob **private** — browser tidak bisa mengakses `blob_url` langsung, jadi server men-stream lewat route ini (`src` elemen `<audio>` menunjuk ke sini).
-- **Mekanisme:** server mengambil file dengan `get()` dari `@vercel/blob` memakai `blob_pathname`, lalu meneruskan body stream ke response dengan header `Content-Type: audio/webm` (dari `mime_type`) dan `Content-Length` (dari `size_bytes`).
+- **Tujuan:** playback audio dari penyimpanan **private** — berkasnya tidak pernah bisa diakses browser langsung, jadi server men-stream lewat route ini (`src` elemen `<audio>` menunjuk ke sini). Berlaku untuk kedua driver.
+- **Mekanisme:** server mengambil file dengan `getRecording()` dari `lib/storage.ts` memakai `blob_pathname`, lalu meneruskan body stream ke response dengan header `Content-Type: audio/webm` (dari `mime_type`) dan `Content-Length`.
 - **Header Range:** bila request membawa `Range` dan ukuran diketahui, jawab `206 Partial Content` dengan `Content-Range` dan `Accept-Ranges: bytes` agar seek pada player berfungsi; bila tidak, jawab `200` dengan stream penuh.
 - **Response sukses:** `200` (atau `206`) dengan body biner `audio/webm` — bukan JSON.
 - **Error:**
@@ -260,8 +289,8 @@ Kesepuluh Server Action berikut didefinisikan di `app/actions.ts` dengan direkti
 | HTTP | `code` | Kondisi |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | `id` bukan UUID valid |
-| 404 | `NOT_FOUND` | Recording tidak ada, atau blob sudah tidak ada di store |
-| 500 | `INTERNAL_ERROR` | `get()` gagal karena alasan lain |
+| 404 | `NOT_FOUND` | Recording tidak ada, berkas sudah tidak ada di penyimpanan, atau `blob_pathname` di database cacat |
+| 500 | `INTERNAL_ERROR` | Pengambilan gagal karena alasan lain |
 
 ### 3.5 POST /api/meetings/[id]/summarize
 

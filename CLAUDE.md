@@ -4,7 +4,13 @@ Aplikasi web pribadi untuk mencatat meeting kerja: catatan tulisan (markdown) da
 
 **Status saat ini: Fase 1–4 sudah diimplementasi** (semua halaman, Server Actions, dan Route Handlers ada dan hijau di `typecheck`/`lint`/`build`). Sebelum menulis kode, baca dokumen desain di `docs/` — semua keputusan produk dan teknis sudah final di sana.
 
-Belum tertaut ke Vercel (pembuatan project masih gagal dengan error 402), jadi dev lokal memakai Postgres Docker: `pnpm db:up && pnpm db:migrate && pnpm dev`. Rekaman audio, transkripsi, dan ringkasan AI tetap butuh kredensial Vercel/OpenAI.
+**Mitu bisa jalan penuh tanpa Vercel.** Tim Vercel milik pemilik proyek berstatus `blocked` sejak 21 Agustus 2023, sehingga semua pembuatan resource (project maupun Blob store) gagal 402 — jadi jalur non-Vercel bukan sekadar fallback, itu jalur utama saat ini:
+
+```bash
+pnpm db:up && pnpm db:migrate && pnpm dev
+```
+
+Yang dibutuhkan hanya `DATABASE_URL` (Postgres Docker), `OPENAI_API_KEY` (transkripsi), dan `ANTHROPIC_API_KEY` (ringkasan). Rekaman otomatis disimpan ke disk lokal.
 
 ## Peta dokumentasi
 
@@ -24,8 +30,9 @@ Belum tertaut ke Vercel (pembuatan project masih gagal dengan error 402), jadi d
 
 - Next.js 16 App Router + TypeScript strict + Tailwind v4 + shadcn/ui; package manager **pnpm**.
 - DB: Neon Postgres (Vercel Marketplace) + Drizzle ORM; koneksi via `getDb()` lazy biasa (fungsi, **bukan** Proxy); migrasi drizzle-kit dijalankan lewat dotenv-cli (drizzle-kit tidak memuat `.env.local`). `getDb()` memilih driver dari host `DATABASE_URL`: `*.neon.tech` → `neon-http` (produksi), host lain → `node-postgres` (dev lokal). Tipe `Db` tetap `NeonHttpDatabase` supaya kode aplikasi tidak memakai API di luar kemampuan produksi (mis. transaksi interaktif).
-- Audio: Vercel Blob `access: 'private'`, client upload (`@vercel/blob/client`); playback hanya via `GET /api/recordings/[id]/audio`.
-- AI: transkripsi `experimental_transcribe` whisper-1 (`@ai-sdk/openai`, `language: 'id'`); ringkasan `generateObject` via AI Gateway model `anthropic/claude-sonnet-5`.
+- Audio: dua driver penyimpanan berkontrak sama di `lib/storage.ts`, dipilih otomatis oleh `storageDriver()` — ada `BLOB_READ_WRITE_TOKEN` → `vercel-blob` (client upload `@vercel/blob/client`, `access: 'private'`), tanpa itu → `local` (di-stream ke `.data/`). Kolom `blob_pathname` tetap kunci objek di kedua driver, jadi tabel dan daftar route tidak berubah. Playback selalu via `GET /api/recordings/[id]/audio`, tidak pernah static file.
+- AI: provider langsung didahulukan, Gateway hanya cadangan. Transkripsi whisper-1 (`@ai-sdk/openai`, `language: 'id'`) memakai `OPENAI_API_KEY`; ringkasan `generateObject` memakai `ANTHROPIC_API_KEY` (`@ai-sdk/anthropic`, `claude-sonnet-5`). Tanpa keduanya, jatuh ke AI Gateway (`AI_GATEWAY_API_KEY`); tanpa apa pun, gagal dengan pesan yang menyebut variabel yang harus diisi.
+- Batas transkripsi ≠ batas unggah: whisper-1 menolak berkas > 25 MB (≈ 25 menit), sementara unggahan diizinkan sampai `RECORDING_MAX_SIZE_BYTES` (500 MB). Rekaman panjang tetap tersimpan dan bisa diputar, hanya tidak bisa ditranskripsi.
 - Proteksi MVP: Vercel Deployment Protection mode **Vercel Authentication** (gratis semua plan); Clerk baru di Fase 5.
 - Route transkripsi: `export const maxDuration = 300`.
 

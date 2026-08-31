@@ -66,9 +66,12 @@ recorder.start(1000); // timeslice 1 detik: chunk masuk memori bertahap
 
 | Aspek | Nilai | Alasan |
 |---|---|---|
-| Durasi maksimum yang disarankan | ≤ 2 jam per rekaman | Menjaga pemakaian memori browser wajar dan transkripsi selesai dalam `maxDuration` 300 detik |
-| Perkiraan ukuran | ~1 MB/menit (opus) | 2 jam ≈ 120 MB — aman untuk client upload |
+| Durasi maksimum yang **bisa ditranskripsi** | ≈ 25 menit per rekaman | whisper-1 menolak berkas di atas **25 MB**; pada ~1 MB/menit (opus) itu jatuh di sekitar 25 menit. Batas keras dari provider, bukan pilihan kita |
+| Durasi maksimum yang disarankan | ≤ 2 jam per rekaman | Batas untuk menyimpan dan memutar saja. Menjaga pemakaian memori browser wajar |
+| Perkiraan ukuran | ~1 MB/menit (opus) | 2 jam ≈ 120 MB — aman untuk disimpan, tetapi jauh di atas batas transkripsi |
 | Tab ditutup saat merekam | Data hilang | Chunks hanya ada di memori; pasang `beforeunload` untuk memperingatkan pengguna |
+
+> Dua batas di atas berbeda dan sengaja tidak disamakan: rekaman panjang tetap boleh diunggah dan diputar, hanya tidak bisa ditranskripsi. `POST /api/recordings/[id]/transcribe` mengeceknya sebelum memanggil provider dan menjelaskan sebabnya di `error_message`.
 
 ```ts
 window.addEventListener("beforeunload", (e) => {
@@ -78,7 +81,27 @@ window.addEventListener("beforeunload", (e) => {
 
 Rekomendasikan di UI: untuk meeting lebih dari 2 jam, hentikan dan mulai rekaman baru pada meeting yang sama — satu meeting boleh punya banyak row `recordings`.
 
-## 3. Upload ke Vercel Blob (Client Upload)
+## 3. Menyimpan Rekaman
+
+Ada dua driver penyimpanan dengan kontrak sama (`lib/storage.ts`). Yang aktif dipilih otomatis: ada `BLOB_READ_WRITE_TOKEN` → `vercel-blob`, tanpa itu → `local`. `RECORDING_STORAGE` memaksa salah satunya. Apa pun drivernya, kolom `blob_pathname` tetap kunci objeknya dan langkah berikutnya (konfirmasi, transkripsi, playback) identik.
+
+### 3a. Driver `local` — disk (dev / pemakaian pribadi tanpa akun Vercel)
+
+Audio dikirim langsung ke `POST /api/recordings/upload?meetingId={uuid}` sebagai body request, lalu di-stream ke `RECORDING_STORAGE_DIR` (default `.data/`, di-gitignore). Client memakai `XMLHttpRequest`, bukan `fetch`, karena hanya XHR yang melaporkan progres unggahan — bar progres bergantung pada itu.
+
+```ts
+const xhr = new XMLHttpRequest();
+xhr.open("POST", `/api/recordings/upload?meetingId=${meetingId}`);
+xhr.setRequestHeader("Content-Type", "audio/webm;codecs=opus");
+xhr.upload.onprogress = (e) => setProgress(Math.round((e.loaded / e.total) * 100));
+xhr.send(audioBlob); // → { url, pathname, size, contentType }
+```
+
+Server yang menentukan pathname `recordings/{meetingId}/{timestamp}.{ext}`; client tidak mengusulkannya. Batas ukuran ditegakkan saat streaming, dan berkas parsial dihapus bila terlampaui.
+
+Playback tetap lewat `GET /api/recordings/[id]/audio` — berkas di `.data/` tidak pernah dilayani sebagai static file, dan driver menolak pathname di luar bentuk `recordings/{uuid}/{timestamp}.{ext}` sebelum menyentuh filesystem.
+
+### 3b. Driver `vercel-blob` — Client Upload (produksi)
 
 File TIDAK dikirim melalui Vercel Function. Browser memakai fungsi `upload` dari `@vercel/blob/client`, yang lebih dulu meminta token ke route kita lalu mengunggah langsung ke Blob store. Ini aman untuk file besar (client upload mendukung hingga 5 TB, jauh di atas kebutuhan kita) dan tidak terkena batas ukuran body Function.
 
@@ -105,7 +128,7 @@ Sisi server, `POST /api/recordings/upload` memakai `handleUpload` dari `@vercel/
 
 Catatan penting:
 
-- `access: 'private'` — file tidak bisa diakses publik; playback hanya lewat `GET /api/recordings/[id]/audio` yang men-stream file dengan `get()` dari `@vercel/blob` di server.
+- `access: 'private'` — file tidak bisa diakses publik; playback hanya lewat `GET /api/recordings/[id]/audio` yang men-stream file lewat `getRecording()` di server.
 - Kegagalan jaringan saat upload ditangani retry dari sisi client: simpan `audioBlob` di state, tampilkan tombol "Unggah ulang" yang memanggil `upload()` lagi dengan pathname timestamp baru. Jangan buang blob dari memori sebelum upload dikonfirmasi sukses.
 - `onUploadCompleted` dipanggil Vercel via webhook ke deployment — saat develop lokal perlu tunnel (mis. `vercel dev` dengan URL publik) agar callback sampai. Karena itu client SELALU memanggil konfirmasi eksplisit `POST /api/recordings/confirm` setelah `upload()` resolve (spesifikasi di 04-api-spec.md bagian 3.1b); route itu idempoten terhadap `blob_pathname` sehingga aman berdampingan dengan `onUploadCompleted` di production.
 
@@ -147,7 +170,9 @@ Poin desain:
 
 ## 5. Ringkasan & Action Items (AI)
 
-Dipicu manual oleh pengguna dari tab Ringkasan lewat `POST /api/meetings/[id]/summarize`. Memakai `generateObject` via Vercel AI Gateway (env `AI_GATEWAY_API_KEY`), string model `"anthropic/claude-sonnet-5"`.
+Dipicu manual oleh pengguna dari tab Ringkasan lewat `POST /api/meetings/[id]/summarize`, memakai `generateObject` dengan model Claude Sonnet 5.
+
+Provider dipilih seperti pada transkripsi: `ANTHROPIC_API_KEY` dipakai langsung bila ada (`@ai-sdk/anthropic`, model `"claude-sonnet-5"`); tanpa itu string model `"anthropic/claude-sonnet-5"` dirutekan lewat Vercel AI Gateway (`AI_GATEWAY_API_KEY`). Bila keduanya kosong, panggilan gagal lebih awal dengan pesan yang menyebut variabel mana yang harus diisi — bukan error mentah dari SDK.
 
 ```ts
 import { generateObject } from "ai";

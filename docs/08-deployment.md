@@ -96,8 +96,11 @@ Vercel memisahkan env var per environment: **production**, **preview**, dan **de
 |---|---|---|---|---|---|
 | `DATABASE_URL` | Integrasi Neon (Vercel Marketplace) | Ya | Ya | Ya | Otomatis oleh integrasi |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob store | Ya | Ya | Ya | Otomatis saat store dibuat & di-connect |
-| `AI_GATEWAY_API_KEY` | Dashboard Vercel AI Gateway | Ya | Ya | Ya | Tambah manual |
-| `OPENAI_API_KEY` | Dashboard OpenAI | Ya | Ya | Ya | Tambah manual (sampai AI Gateway mendukung transkripsi) |
+| `AI_GATEWAY_API_KEY` | Dashboard Vercel AI Gateway | Opsional | Opsional | Opsional | Tambah manual; hanya dipakai bila kunci provider langsung kosong |
+| `OPENAI_API_KEY` | Dashboard OpenAI | Ya | Ya | Ya | Tambah manual; transkripsi `whisper-1` |
+| `ANTHROPIC_API_KEY` | console.anthropic.com | Opsional | Opsional | Opsional | Tambah manual; ringkasan tanpa AI Gateway |
+
+> Deployment ke Vercel memakai driver penyimpanan `vercel-blob` (`BLOB_READ_WRITE_TOKEN` terisi). Driver `local` menulis ke filesystem dan **tidak cocok untuk Vercel** — filesystem function bersifat ephemeral, rekaman akan hilang di antara invocation. Pakai `local` hanya untuk dev atau self-host dengan disk permanen.
 
 Menambah env var manual lewat CLI (diulang per environment yang butuh):
 
