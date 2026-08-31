@@ -1,4 +1,5 @@
 import { generateObject, transcribe } from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import {
   meetingSummaryAiSchema,
@@ -6,7 +7,23 @@ import {
 } from "@/lib/validators";
 
 export const SUMMARY_MODEL = "anthropic/claude-sonnet-5";
+// ID model yang sama, tetapi tanpa prefix provider — dipakai saat memanggil
+// Anthropic langsung, di mana provider sudah ditentukan oleh kliennya.
+export const SUMMARY_MODEL_DIRECT = "claude-sonnet-5";
 export const DEFAULT_TRANSCRIPTION_LANGUAGE = "id";
+
+// Tanpa kredensial apa pun, AI SDK melempar pesan Gateway berbahasa Inggris yang
+// tidak menyebut variabel mana yang harus diisi. Guard ini menggantinya dengan
+// instruksi yang bisa langsung dikerjakan, sejalan dengan guard penyimpanan.
+export class MissingAiCredentialsError extends Error {
+  constructor(task: string, keys: string[]) {
+    super(
+      `${task} belum dikonfigurasi: isi salah satu dari ${keys.join(" atau ")} ` +
+        `di .env.development.local, lalu jalankan ulang. Mengulang sekarang akan gagal lagi.`,
+    );
+    this.name = "MissingAiCredentialsError";
+  }
+}
 
 // OPENAI_API_KEY dipakai langsung bila tersedia; tanpa itu, string model ID
 // dirutekan lewat Vercel AI Gateway (AI_GATEWAY_API_KEY) — provider default AI SDK.
@@ -16,7 +33,30 @@ function transcriptionModel() {
       "whisper-1",
     );
   }
+  if (!process.env.AI_GATEWAY_API_KEY) {
+    throw new MissingAiCredentialsError("Transkripsi", [
+      "OPENAI_API_KEY",
+      "AI_GATEWAY_API_KEY",
+    ]);
+  }
   return "openai/whisper-1";
+}
+
+// ANTHROPIC_API_KEY dipakai langsung bila tersedia; tanpa itu, string model ID
+// dirutekan lewat Vercel AI Gateway (AI_GATEWAY_API_KEY) — provider default AI SDK.
+function summaryModel() {
+  if (process.env.ANTHROPIC_API_KEY) {
+    return createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY })(
+      SUMMARY_MODEL_DIRECT,
+    );
+  }
+  if (!process.env.AI_GATEWAY_API_KEY) {
+    throw new MissingAiCredentialsError("Ringkasan AI", [
+      "ANTHROPIC_API_KEY",
+      "AI_GATEWAY_API_KEY",
+    ]);
+  }
+  return SUMMARY_MODEL;
 }
 
 export type TranscriptionOutput = {
@@ -77,7 +117,7 @@ export async function summarizeMeeting(
   ].filter(Boolean);
 
   const { object } = await generateObject({
-    model: SUMMARY_MODEL,
+    model: summaryModel(),
     schema: meetingSummaryAiSchema,
     prompt: [
       "Kamu adalah notulis profesional berbahasa Indonesia.",
