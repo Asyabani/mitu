@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { get } from "@vercel/blob";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { recordings, transcripts } from "@/db/schema";
 import { transcribeAudio } from "@/lib/ai";
+import { RECORDING_TRANSCRIBE_MAX_BYTES } from "@/lib/blob";
+import { getRecording } from "@/lib/storage";
 
 // Menjalankan transkripsi rekaman (docs/04 bagian 3.2, docs/05 bagian 4).
 // Idempoten: hanya boleh berjalan dari status 'uploaded' atau 'failed' (retry);
@@ -92,12 +93,24 @@ export async function POST(
 
   try {
 
-    const blob = await get(recording.blobPathname, { access: "private" });
-    if (!blob || blob.statusCode !== 200) {
-      throw new Error("File audio tidak ditemukan di penyimpanan Blob");
+    const stored = await getRecording(recording.blobPathname);
+    if (!stored) {
+      throw new Error("File audio tidak ditemukan di penyimpanan");
     }
 
-    const audio = await new Response(blob.stream).arrayBuffer();
+    // whisper-1 menolak berkas di atas 25 MB. Dicegat di sini supaya pesannya
+    // menjelaskan sebab dan jalan keluarnya, bukan error mentah dari provider —
+    // rekamannya sendiri tetap tersimpan dan bisa diputar.
+    if (stored.totalSize > RECORDING_TRANSCRIBE_MAX_BYTES) {
+      const mb = (stored.totalSize / 1024 / 1024).toFixed(1);
+      const maxMb = Math.round(RECORDING_TRANSCRIBE_MAX_BYTES / 1024 / 1024);
+      throw new Error(
+        `Rekaman ${mb} MB melebihi batas ${maxMb} MB milik whisper-1, jadi tidak bisa ditranskripsi. ` +
+          "Rekam dalam potongan yang lebih pendek (sekitar 25 menit per rekaman).",
+      );
+    }
+
+    const audio = await new Response(stored.stream).arrayBuffer();
     const result = await transcribeAudio(audio, language);
 
     // Upsert: bila race pernah menyisakan transkrip lama, timpa — jangan

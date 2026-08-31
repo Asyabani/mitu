@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { ZodError, type z } from "zod";
-import { del } from "@vercel/blob";
 import { getDb } from "@/db";
 import {
   actionItems,
@@ -13,6 +12,7 @@ import {
   summaries,
   tags,
 } from "@/db/schema";
+import { deleteRecordings } from "@/lib/storage";
 import {
   addTagSchema,
   createActionItemSchema,
@@ -172,10 +172,13 @@ export async function deleteMeeting(
 
     if (pathnames.length > 0) {
       try {
-        await del(pathnames);
+        await deleteRecordings(pathnames);
       } catch (error) {
-        // Kegagalan hapus blob tidak menggagalkan aksi — data DB sudah bersih.
-        console.error("[actions] deleteMeeting: gagal menghapus blob:", error);
+        // Kegagalan hapus berkas tidak menggagalkan aksi — data DB sudah bersih.
+        console.error(
+          "[actions] deleteMeeting: gagal menghapus berkas rekaman:",
+          error,
+        );
       }
     }
 

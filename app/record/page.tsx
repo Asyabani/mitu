@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Recorder } from "@/components/recorder";
 import { getDb } from "@/db";
 import { meetings } from "@/db/schema";
+import { storageDriver } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ export default async function RecordPage({
           meetingDate: m.meetingDate.toISOString(),
         }))}
         initialMeetingId={initialMeetingId}
+        storageDriver={storageDriver()}
       />
     </div>
   );

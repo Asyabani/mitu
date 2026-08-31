@@ -3,7 +3,10 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { meetings, recordings } from "@/db/schema";
-import { isRecordingPathnameForMeeting } from "@/lib/blob";
+import {
+  isRecordingPathname,
+  isRecordingPathnameForMeeting,
+} from "@/lib/blob";
 import { uploadClientPayloadSchema } from "@/lib/validators";
 
 // Konfirmasi eksplisit dari client setelah upload() resolve (docs/04 bagian 3.1b).
@@ -44,6 +47,16 @@ export async function POST(request: Request): Promise<Response> {
       400,
       "VALIDATION_ERROR",
       `Pathname harus berprefix recordings/${meetingId}/`,
+    );
+  }
+  // Cek prefix saja lolos untuk bentuk seperti `recordings/<id>/../../etc/passwd`.
+  // Driver penyimpanan menolaknya saat dibaca, tetapi barisnya jangan sampai
+  // masuk database lebih dulu.
+  if (!isRecordingPathname(pathname)) {
+    return jsonError(
+      400,
+      "VALIDATION_ERROR",
+      "Pathname bukan bentuk pathname rekaman yang sah",
     );
   }
 

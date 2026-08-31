@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { get } from "@vercel/blob";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { recordings } from "@/db/schema";
+import { StoragePathError, getRecording } from "@/lib/storage";
 
-// Streaming audio dari Blob private (docs/04 bagian 3.4) — browser tidak bisa
-// mengakses blob_url langsung; elemen <audio> menunjuk ke route ini.
+// Streaming audio dari penyimpanan privat (docs/04 bagian 3.4) — berkasnya
+// tidak pernah bisa diakses browser langsung; elemen <audio> menunjuk ke route
+// ini, apa pun driver penyimpanan yang aktif.
 
 function jsonError(status: number, code: string, message: string) {
   return NextResponse.json({ error: { code, message } }, { status });
@@ -30,15 +31,11 @@ export async function GET(
       return jsonError(404, "NOT_FOUND", "Recording tidak ditemukan");
     }
 
-    // Header Range diteruskan ke Blob store (docs/04 bagian 3.4) agar seek
-    // pada player audio bekerja. get() mengembalikan statusCode 200 untuk
-    // semua respons OK — deteksi partial content lewat header Content-Range.
+    // Header Range diteruskan ke penyimpanan (docs/04 bagian 3.4) agar seek
+    // pada player audio bekerja.
     const range = request.headers.get("range");
-    const result = await get(recording.blobPathname, {
-      access: "private",
-      ...(range ? { headers: { Range: range } } : {}),
-    });
-    if (!result || result.statusCode !== 200) {
+    const result = await getRecording(recording.blobPathname, range);
+    if (!result) {
       return jsonError(
         404,
         "NOT_FOUND",
@@ -48,20 +45,25 @@ export async function GET(
 
     const headers = new Headers({
       "Content-Type":
-        result.blob.contentType || recording.mimeType || "audio/webm",
+        result.contentType || recording.mimeType || "audio/webm",
       "Cache-Control": "private, max-age=3600",
       "Accept-Ranges": "bytes",
+      "Content-Length": String(result.contentLength),
     });
-    const contentRange = result.headers.get("content-range");
-    if (range && contentRange) {
-      headers.set("Content-Range", contentRange);
-      const partLength = result.headers.get("content-length");
-      if (partLength) headers.set("Content-Length", partLength);
+    if (result.contentRange) {
+      headers.set("Content-Range", result.contentRange);
       return new Response(result.stream, { status: 206, headers });
     }
-    headers.set("Content-Length", String(result.blob.size));
     return new Response(result.stream, { status: 200, headers });
   } catch (error) {
+    // Pathname cacat berasal dari data, bukan dari kegagalan server.
+    if (error instanceof StoragePathError) {
+      return jsonError(
+        404,
+        "NOT_FOUND",
+        "File audio sudah tidak ada di penyimpanan",
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Gagal mengambil file audio";
     return jsonError(500, "INTERNAL_ERROR", message);

@@ -35,6 +35,9 @@ yarn-error.log*
 # template tanpa rahasia — harus ikut ke repo
 !.env.example
 
+# rekaman tersimpan lokal (driver penyimpanan 'local')
+/.data
+
 # vercel
 .vercel
 

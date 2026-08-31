@@ -39,6 +39,71 @@ import { fireTranscribe } from "@/lib/recording-client";
 
 const UPLOAD_ERROR_FALLBACK = "Unggahan gagal. Coba lagi.";
 
+export type RecorderStorageDriver = "local" | "vercel-blob";
+
+type UploadOutcome = { url: string; pathname: string };
+
+// Pesan yang sudah layak ditampilkan apa adanya ke pengguna, sehingga tidak
+// perlu ditebak ulang di describeUploadFailure().
+class UploadFailure extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UploadFailure";
+  }
+}
+
+// Driver lokal: audio dikirim langsung ke route unggah. Memakai XMLHttpRequest,
+// bukan fetch, karena hanya XHR yang melaporkan progres unggahan — bar progres
+// di fase "saving" bergantung pada itu.
+function uploadToServer(
+  meetingId: string,
+  blob: Blob,
+  contentType: string,
+  onProgress: (percentage: number) => void,
+): Promise<UploadOutcome> {
+  return new Promise<UploadOutcome>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      "POST",
+      `/api/recordings/upload?meetingId=${encodeURIComponent(meetingId)}`,
+    );
+    xhr.setRequestHeader("Content-Type", contentType);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+    xhr.onload = () => {
+      let body: { url?: string; pathname?: string; error?: { message?: string } } | null =
+        null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        body = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body?.url && body.pathname) {
+        onProgress(100);
+        resolve({ url: body.url, pathname: body.pathname });
+        return;
+      }
+      reject(
+        new UploadFailure(
+          body?.error?.message ?? `Unggahan gagal (HTTP ${xhr.status}).`,
+        ),
+      );
+    };
+    xhr.onerror = () =>
+      reject(
+        new UploadFailure(
+          "Koneksi ke server terputus saat mengunggah. Pastikan server masih jalan lalu coba lagi.",
+        ),
+      );
+    xhr.onabort = () => reject(new UploadFailure("Unggahan dibatalkan."));
+    xhr.send(blob);
+  });
+}
+
 // @vercel/blob/client membuang body respons saat permintaan token gagal — yang
 // sampai ke sini hanya "Failed to retrieve the client token". Jadi alasan
 // sebenarnya ditanyakan sekali lagi ke route yang sama (hanya di jalur error;
@@ -69,12 +134,17 @@ async function serverUploadError(meetingId: string): Promise<string | null> {
 async function describeUploadFailure(
   err: unknown,
   meetingId: string,
+  driver: RecorderStorageDriver,
 ): Promise<string> {
+  // Pesan dari server sudah spesifik; jangan ditimpa dugaan "offline".
+  if (err instanceof UploadFailure) return err.message;
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return "Kamu sedang offline. Sambungkan internet lalu coba lagi.";
   }
-  const fromServer = await serverUploadError(meetingId);
-  if (fromServer) return fromServer;
+  if (driver === "vercel-blob") {
+    const fromServer = await serverUploadError(meetingId);
+    if (fromServer) return fromServer;
+  }
   if (err instanceof Error && err.message) {
     return `Unggahan gagal: ${err.message}`;
   }
@@ -91,6 +161,8 @@ type RecorderProps = {
   meetings: RecorderMeetingOption[];
   // Dari /record?meetingId= — rekaman langsung diarahkan ke meeting itu.
   initialMeetingId?: string | null;
+  // Driver penyimpanan aktif di server; menentukan cara audio dikirim.
+  storageDriver: RecorderStorageDriver;
 };
 
 const NEW_MEETING_VALUE = "__new__";
@@ -108,7 +180,11 @@ type Phase =
 type SaveStep = "meeting" | "upload" | "confirm";
 
 // Recorder rekam cepat /record (docs/05 bagian 2-3, docs/06 bagian 4.6 + 5a).
-export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
+export function Recorder({
+  meetings,
+  initialMeetingId,
+  storageDriver,
+}: RecorderProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [micDenied, setMicDenied] = useState(false);
   const [targetValue, setTargetValue] = useState<string>(
@@ -335,24 +411,34 @@ export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
       pending.durationSeconds >= 1 ? pending.durationSeconds : undefined;
 
     try {
-      // 2. Client upload langsung ke Vercel Blob (docs/05 bagian 3).
-      //    Pathname baru (timestamp) di tiap percobaan, aman untuk unggah ulang.
+      // 2. Unggah audio (docs/05 bagian 3). Pathname baru (timestamp) di tiap
+      //    percobaan, aman untuk unggah ulang.
+      //    - local: dikirim ke server, servernya yang menulis ke disk.
+      //    - vercel-blob: client upload langsung ke Blob store.
       setSaveStep("upload");
-      const blobResult = await upload(
-        recordingPathname(
-          meetingId,
-          recordingExtensionForMime(mimeTypeRef.current),
-        ),
-        pending.blob,
-        {
-          access: "private",
-          handleUploadUrl: "/api/recordings/upload",
-          contentType: mimeTypeRef.current,
-          clientPayload: JSON.stringify({ meetingId, durationSeconds }),
-          onUploadProgress: ({ percentage }) =>
-            setUploadProgress(Math.round(percentage)),
-        },
-      );
+      const blobResult: UploadOutcome =
+        storageDriver === "local"
+          ? await uploadToServer(
+              meetingId,
+              pending.blob,
+              mimeTypeRef.current,
+              setUploadProgress,
+            )
+          : await upload(
+              recordingPathname(
+                meetingId,
+                recordingExtensionForMime(mimeTypeRef.current),
+              ),
+              pending.blob,
+              {
+                access: "private",
+                handleUploadUrl: "/api/recordings/upload",
+                contentType: mimeTypeRef.current,
+                clientPayload: JSON.stringify({ meetingId, durationSeconds }),
+                onUploadProgress: ({ percentage }) =>
+                  setUploadProgress(Math.round(percentage)),
+              },
+            );
 
       // 3. Konfirmasi eksplisit — idempoten terhadap blob_pathname
       //    (docs/04 bagian 3.1b).
@@ -383,7 +469,7 @@ export function Recorder({ meetings, initialMeetingId }: RecorderProps) {
     } catch (err) {
       console.error("[recorder] upload gagal:", err);
       setPhase("upload-error");
-      const message = await describeUploadFailure(err, meetingId);
+      const message = await describeUploadFailure(err, meetingId, storageDriver);
       setUploadError(message);
       toast.error(message);
     }

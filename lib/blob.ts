@@ -10,6 +10,11 @@ export const RECORDING_ALLOWED_CONTENT_TYPES = [
 // Opus ±1 MB/menit; rekomendasi maksimum ±2 jam per rekaman → 500 MB sangat longgar.
 export const RECORDING_MAX_SIZE_BYTES = 500 * 1024 * 1024;
 
+// Batas keras API whisper-1: berkas di atas ini ditolak provider. Rekaman yang
+// lebih besar tetap boleh disimpan dan diputar, hanya tidak bisa ditranskripsi —
+// jadi batasnya dicek terpisah agar pesannya bisa menjelaskan hal itu.
+export const RECORDING_TRANSCRIBE_MAX_BYTES = 25 * 1024 * 1024;
+
 export function recordingExtensionForMime(mimeType: string): string {
   if (mimeType.includes("mp4")) return "m4a";
   if (mimeType.includes("ogg")) return "ogg";
@@ -28,4 +33,14 @@ export function isRecordingPathnameForMeeting(
   meetingId: string,
 ): boolean {
   return pathname.startsWith(`recordings/${meetingId}/`);
+}
+
+// Bentuk pathname yang sah persis seperti yang dihasilkan recordingPathname().
+// Dipakai driver penyimpanan lokal sebelum menyentuh filesystem, sehingga
+// pathname dari client tidak bisa keluar dari direktori penyimpanan.
+const RECORDING_PATHNAME_RE =
+  /^recordings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/\d{1,20}\.[a-z0-9]{1,8}$/i;
+
+export function isRecordingPathname(pathname: string): boolean {
+  return RECORDING_PATHNAME_RE.test(pathname);
 }
